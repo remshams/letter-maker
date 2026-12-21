@@ -22,6 +22,9 @@ fn allowed(document: &str) -> Uses {
     let (diagram, _) = diagram.split_once("```").unwrap();
     let mut uses = Uses::new();
     for line in diagram.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("subgraph ") || line == "end" {
+            continue;
+        }
         if let Some((name, _)) = line.split_once("[\"") {
             uses.entry(name.into()).or_default();
             continue;
@@ -38,72 +41,124 @@ fn allowed(document: &str) -> Uses {
     uses
 }
 
-/// The files of the program and the module that each one belongs to: `a.rs` and `a/b.rs` both belong to `a`.
-fn files(folder: &Path, module: Option<&str>) -> Vec<(String, String)> {
+/// A module by its path from the root of the crate, such as `["build", "pdf"]`. `main.rs` is the root.
+type Module = Vec<String>;
+
+/// The name of a module in the diagram: the last part of its path
+fn name(module: &[String]) -> String {
+    module.last().map_or("main", String::as_str).into()
+}
+
+/// Every module of the program with its code. `a.rs` and `a/mod.rs` are `a`, `a/b.rs` is `a::b`.
+fn files(folder: &Path, parent: &[String]) -> Vec<(Module, String)> {
     let mut files = Vec::new();
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         let stem = path.file_stem().unwrap().to_str().unwrap();
-        let module = module.unwrap_or(stem);
+        let mut module = parent.to_vec();
+        if !(stem == "mod" || parent.is_empty() && stem == "main") {
+            module.push(stem.into());
+        }
         if path.is_dir() {
-            files.extend(self::files(&path, Some(module)));
+            files.extend(self::files(&path, &module));
         } else if path.extension().is_some_and(|ending| ending == "rs") {
-            files.push((module.into(), fs::read_to_string(&path).unwrap()));
+            files.push((module, fs::read_to_string(&path).unwrap()));
         }
     }
     files
 }
 
-/// The names after `crate::`, as in `crate::a` and `crate::{a, b::c}`. `main` names modules without `crate`.
-/// Tokens leave out comments and strings, but keep macros and tests.
-fn named(source: TokenStream, in_main: bool) -> BTreeSet<String> {
+fn is_colons(tokens: &[TokenTree], i: usize) -> bool {
+    let colon = |i: usize| matches!(tokens.get(i), Some(TokenTree::Punct(p)) if p.as_char() == ':');
+    colon(i) && colon(i + 1)
+}
+
+/// Every path in the code, such as `crate::a::B` or `b::c`. `use a::{b, c::d}` gives `a::b` and `a::c::d`.
+/// Tokens leave out comments and strings, but keep macros and tests. Inside `{}` after `::`, a name alone is a path too.
+fn paths(source: TokenStream, shortest: usize) -> Vec<Vec<String>> {
     let tokens: Vec<TokenTree> = source.into_iter().collect();
-    let text = |i: usize| tokens.get(i).map(ToString::to_string).unwrap_or_default();
-    let mut found = BTreeSet::new();
-    for (i, token) in tokens.iter().enumerate() {
-        if let TokenTree::Group(group) = token {
-            found.extend(named(group.stream(), in_main));
-        }
-        if text(i + 1) != ":" || text(i + 2) != ":" {
-            continue;
-        }
-        match text(i).as_str() {
-            "crate" => found.extend(firsts(&tokens[i + 3])),
-            // `use super::*` in unit tests names nothing. Other paths could lead to any module.
-            "super" if text(i + 3) == "*" => {}
-            name if in_main || name == "super" => {
-                found.insert(name.into());
+    let mut paths = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        i += 1;
+        let TokenTree::Ident(first) = token else {
+            if let TokenTree::Group(group) = token {
+                paths.extend(self::paths(group.stream(), 2));
             }
-            _ => {}
+            continue;
+        };
+        let mut path = vec![first.to_string()];
+        while is_colons(&tokens, i) {
+            i += 3;
+            match &tokens[i - 1] {
+                TokenTree::Group(group) => {
+                    let inner = self::paths(group.stream(), 1).into_iter();
+                    paths.extend(inner.map(|inner| [path.clone(), inner].concat()));
+                    path.clear();
+                }
+                next => path.push(next.to_string()),
+            }
+        }
+        if path.len() >= shortest {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// The module of the program that a path in `from` leads to, if it leads to another one.
+/// A path starts at the root with `crate`, else at `from` or, after `use crate::a`, at the root.
+fn target(modules: &BTreeSet<Module>, from: &[String], path: &[String]) -> Option<Module> {
+    assert!(
+        path[0] != "super" || path[1] == "*",
+        "the module {} has a path that starts with super::. Write it with crate:: instead, so that the test can follow it. Only super::* is allowed.",
+        name(from)
+    );
+    let found = match path[0].as_str() {
+        "crate" => deepest(modules, &[], &path[1..]),
+        "self" => deepest(modules, from, &path[1..]),
+        _ => Some(deepest(modules, from, path))
+            .filter(|found| found.len() > from.len())
+            .unwrap_or_else(|| deepest(modules, &[], path)),
+    };
+    // A path that leads nowhere ends at the root, but only `crate::` really means `main`.
+    let is_main = found.is_empty() && path[0] != "crate";
+    (found != from && !is_main && modules.contains(&found)).then_some(found)
+}
+
+/// The last module on the way from `start` along `path`
+fn deepest(modules: &BTreeSet<Module>, start: &[String], path: &[String]) -> Module {
+    let mut found = start.to_vec();
+    for part in path {
+        found.push(part.clone());
+        if !modules.contains(&found) {
+            found.pop();
+            break;
         }
     }
     found
 }
 
-/// The first name of each path in `{a, b::c}`, or the name itself
-fn firsts(token: &TokenTree) -> Vec<String> {
-    let TokenTree::Group(group) = token else {
-        return vec![token.to_string()];
-    };
-    let tokens: Vec<String> = group.stream().into_iter().map(|t| t.to_string()).collect();
-    let paths = tokens.split(|token| token == ",");
-    paths.filter_map(|path| path.first().cloned()).collect()
-}
-
-fn actual(files: &[(String, String)]) -> Uses {
+fn actual(files: &[(Module, String)]) -> Uses {
+    let modules: BTreeSet<Module> = files.iter().map(|(module, _)| module.clone()).collect();
     let mut uses = Uses::new();
-    for (module, _) in files {
-        uses.insert(module.clone(), BTreeSet::new());
-    }
-    let modules: BTreeSet<String> = uses.keys().cloned().collect();
-    for (module, source) in files {
-        let mut found = named(source.parse().unwrap(), module == "main");
+    for module in &modules {
+        let name = name(module);
         assert!(
-            !found.contains("super"),
-            "the module {module} has a path that starts with super::. Write it with crate:: instead, so that the test can follow it. Only super::* is allowed."
+            !uses.contains_key(&name),
+            "two modules are called {name}. Rename one, so that the diagram in {DOCUMENT} can tell them apart."
         );
-        found.retain(|name| modules.contains(name) && name != module);
-        uses.get_mut(module).unwrap().extend(found);
+        uses.insert(name, BTreeSet::new());
+    }
+    for (module, source) in files {
+        let paths = paths(source.parse().unwrap(), 2);
+        let targets = paths
+            .iter()
+            .filter_map(|path| target(&modules, module, path));
+        uses.get_mut(&name(module))
+            .unwrap()
+            .extend(targets.map(|to| name(&to)));
     }
     uses
 }
@@ -164,9 +219,17 @@ fn modules_follow_the_diagram() {
             "{DOCUMENT} names {path}, but it does not exist. Correct the path."
         );
     }
-    let actual = actual(&files(&root.join("src"), None));
+    let actual = actual(&files(&root.join("src"), &[]));
     let problems = problems(&allowed(&document), &actual);
     assert!(problems.is_empty(), "\n{}\n", problems.join("\n"));
+}
+
+/// A module from its path in a test, such as `a::b`
+fn module(path: &str) -> Module {
+    path.split("::")
+        .filter(|part| *part != "main")
+        .map(String::from)
+        .collect()
 }
 
 /// The first words of each problem in a program with these files and this diagram
@@ -174,7 +237,7 @@ fn check(diagram: &str, files: &[(&str, &str)]) -> Vec<String> {
     let document = format!("## Modules and dependencies\nflowchart TD\n{diagram}\n```");
     let files: Vec<_> = files
         .iter()
-        .map(|(name, source)| (name.to_string(), source.to_string()))
+        .map(|(path, source)| (module(path), source.to_string()))
         .collect();
     problems(&allowed(&document), &actual(&files))
         .iter()
@@ -186,16 +249,46 @@ fn check(diagram: &str, files: &[(&str, &str)]) -> Vec<String> {
 }
 
 #[test]
-fn finds_modules_in_every_kind_of_path() {
+fn finds_the_modules_in_every_kind_of_path() {
     let source = r#"
-        use crate::{a, b::{self, x}, c::Y as Z};
-        pub(crate) use crate :: d;
+        use crate::{a, b::{self, x}, c::Y as Z, d::e::{f, g::h}};
+        pub(crate) use crate :: i;
         // crate::comment
-        fn f() { println!("crate::text {}", crate::e::Z); std::g(); }
-        mod tests { use super::*; use crate::f::{h}; }
+        fn f() { println!("crate::text {}", crate::j::Z); std::k(); }
+        mod tests { use super::*; use crate::l::{h}; m::n(); self::o::p(); }
     "#;
-    let found = named(source.parse().unwrap(), false);
-    assert_eq!(Vec::from_iter(found), ["a", "b", "c", "d", "e", "f"]);
+    let names = [
+        "a", "b", "c", "d", "d::e", "d::e::g", "i", "j", "l", "x::m", "x::o",
+    ];
+    let modules: BTreeSet<Module> = names.iter().map(|name| module(name)).collect();
+    let mut found: Vec<_> = paths(source.parse().unwrap(), 2)
+        .iter()
+        .filter_map(|path| target(&modules, &module("x"), path))
+        .map(|module| module.join("::"))
+        .collect();
+    found.sort();
+    found.dedup();
+    let mut expected = names.to_vec();
+    expected.retain(|name| *name != "d");
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn leads_to_the_deepest_module_but_not_back() {
+    let modules: BTreeSet<Module> = ["main", "a", "a::b"]
+        .iter()
+        .map(|name| module(name))
+        .collect();
+    let target =
+        |from: &str, path: &str| target(&modules, &module(from), &module(path)).map(|m| name(&m));
+    assert_eq!(target("main", "a::b::f"), Some("b".into()));
+    assert_eq!(target("a", "b::f"), Some("b".into()));
+    assert_eq!(target("a::b", "crate::a::f"), Some("a".into()));
+    assert_eq!(target("a", "crate::f"), Some("main".into()));
+    assert_eq!(target("a", "crate::a::f"), None);
+    assert_eq!(target("main", "crate::f"), None);
+    assert_eq!(target("a::b", "a::f"), Some("a".into()));
+    assert_eq!(target("a", "std::f"), None);
 }
 
 #[test]
@@ -205,53 +298,62 @@ fn does_not_accept_paths_that_it_cannot_follow() {
 }
 
 #[test]
-fn counts_a_folder_as_one_module() {
+#[should_panic(expected = "two modules are called b")]
+fn needs_a_new_name_for_every_module() {
+    check("", &[("a::b", ""), ("c::b", "")]);
+}
+
+#[test]
+fn finds_the_module_of_each_file() {
     let folder = tempfile::tempdir().unwrap();
     fs::create_dir_all(folder.path().join("b/c")).unwrap();
     for name in [
+        "main.rs",
         "a.rs",
-        "b.rs",
         "b/mod.rs",
+        "b/main.rs",
         "b/c/d.rs",
         "b/page.typ",
         ".hidden",
     ] {
         fs::write(folder.path().join(name), "").unwrap();
     }
-    let mut modules: Vec<_> = files(folder.path(), None)
+    let mut modules: Vec<_> = files(folder.path(), &[])
         .into_iter()
-        .map(|file| file.0)
+        .map(|file| file.0.join("::"))
         .collect();
     modules.sort();
-    assert_eq!(modules, ["a", "b", "b", "b"]);
+    assert_eq!(modules, ["", "a", "b", "b::c::d", "b::main"]);
 }
 
 #[test]
 fn finds_every_difference() {
-    let boxes = "a[\"a\"]\n b[\"b\"]\n main[\"m\"]\n";
+    let boxes = "a[\"a\"]\n b[\"b\"]\n c[\"c\"]\n main[\"m\"]\n";
     let files = [
         ("main", "fn main() { run(a::f, &b::f) }"),
-        ("a", ""),
+        ("a", "use c::x;"),
+        ("a::c", ""),
         ("b", ""),
     ];
-    let right = format!("{boxes} main --> a\n main --> b");
+    let right =
+        format!("{boxes} subgraph feature [\"A feature\"]\n main --> a & b\n a --> c\n end");
     assert!(check(&right, &files).is_empty());
     assert_eq!(
-        check(&format!("{boxes} main --> a\n a --> b"), &files),
+        check(&format!("{boxes} main --> a\n a --> b & c"), &files),
         ["it shows that a uses b", "main uses b"]
     );
-    // The second file belongs to a folder of the same module.
-    let files = [
-        files[0],
-        ("a", "use crate::a::x;"),
-        ("a", "use crate::b;"),
-        files[2],
-    ];
-    assert_eq!(check(&right, &files), ["a uses b"]);
-    let more = [&files[..], &[("c", "")]].concat();
-    assert_eq!(check(&right, &more), ["a uses b", "it has no box for c"]);
+    let files = [files[0], ("a", "use crate::b;"), files[2], files[3]];
     assert_eq!(
-        check(&format!("{right}\n a --> b\n d[\"d\"]"), &files),
+        check(&right, &files),
+        ["a uses b", "it shows that a uses c"]
+    );
+    let more = [&files[..], &[("d", "")]].concat();
+    assert_eq!(
+        check(&format!("{right}\n a --> b"), &more)[1..],
+        ["it has no box for d"]
+    );
+    assert_eq!(
+        check(&format!("{right}\n a --> b\n d[\"d\"]"), &files)[1..],
         ["it has a box for d"]
     );
 }

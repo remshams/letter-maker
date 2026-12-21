@@ -299,3 +299,199 @@ pub fn draft(
         header(subject)
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn letter(layout: &str) -> Letter {
+        serde_json::from_value(serde_json::json!({
+            "subject": "Us & you", "language": "de", "outputs": [], "layout": layout
+        }))
+        .unwrap()
+    }
+
+    fn theme(font: &str) -> Theme {
+        let slot = |alt: &str| serde_json::json!({"file": "a", "alt": alt});
+        serde_json::from_value(serde_json::json!({
+            "colors": {"page": "#000001", "paper": "#000002", "text": "#000003", "heading": "#000004"},
+            "font": font,
+            "images": {"top": slot("a \"b\""), "bottom": slot("below"), "side": slot("beside")}
+        }))
+        .unwrap()
+    }
+
+    fn picture(name: &str, width: u32) -> Picture {
+        let image = image::DynamicImage::new_rgb8(width, 10);
+        Picture {
+            name: name.into(),
+            image: crate::images::encode(&image, width).unwrap(),
+        }
+    }
+
+    fn body(markdown: &str) -> String {
+        let html = Html {
+            theme: &theme("serif"),
+            pictures: &[picture("p.png", 400)],
+            file: &|file| (file == "a.png").then_some(0),
+            space: 300,
+        };
+        html.blocks(&text::parse(markdown), 18)
+    }
+
+    #[test]
+    fn writes_every_kind_of_block() {
+        for (markdown, expected) in [
+            (
+                "a <b> & \"c\"\\\n**d** *e*\n\nf",
+                "<p style=\"margin:0 0 18px;\">a &lt;b&gt; &amp; &quot;c&quot;<br><strong>d</strong> <em>e</em></p>\n<p style=\"margin:0 0 0px;\">f</p>\n",
+            ),
+            (
+                "# a",
+                "<h1 style=\"margin:0 0 0px; font-size:28px; line-height:36px; font-weight:normal; color:#000004;\">a</h1>\n",
+            ),
+            (
+                "## a",
+                "<h2 style=\"margin:0 0 0px; font-size:22px; line-height:30px; font-weight:normal; color:#000004;\">a</h2>\n",
+            ),
+            (
+                "##### a",
+                "<h3 style=\"margin:0 0 0px; font-size:18px; line-height:26px; font-weight:normal; color:#000004;\">a</h3>\n",
+            ),
+            (
+                "- a",
+                "<ul style=\"margin:0 0 0px; padding:0 0 0 26px;\">\n<li style=\"margin:0 0 4px;\"><p style=\"margin:0 0 0px;\">a</p>\n</li>\n</ul>\n",
+            ),
+            (
+                "4. a",
+                "<ol start=\"4\" style=\"margin:0 0 0px; padding:0 0 0 26px;\">\n<li style=\"margin:0 0 4px;\"><p style=\"margin:0 0 0px;\">a</p>\n</li>\n</ol>\n",
+            ),
+            (
+                "> a",
+                "<div style=\"margin:0 0 0px 20px; font-style:italic;\"><p style=\"margin:0 0 0px;\">a</p>\n</div>\n",
+            ),
+            (
+                "***",
+                "<p style=\"margin:0 0 0px; text-align:center; color:#000004;\">&#10042;</p>\n",
+            ),
+            (
+                "[a](https://b.de?c&d)",
+                "<p style=\"margin:0 0 0px;\"><a href=\"https://b.de?c&amp;d\" style=\"color:#000004;\">a</a></p>\n",
+            ),
+            ("![](b.png)", "<p style=\"margin:0 0 0px;\"></p>\n"),
+        ] {
+            assert_eq!(body(markdown), expected);
+        }
+    }
+
+    #[test]
+    fn gives_pictures_their_width() {
+        for (title, width) in [("", 300), ("100", 100), ("small", 105), ("full", 300)] {
+            let expected = format!(
+                "<p style=\"margin:0 0 0px;\"><img src=\"p.png\" width=\"{width}\" alt=\"&lt;\" style=\"display:block; width:{width}px; max-width:100%; height:auto; border:0;\"></p>\n"
+            );
+            assert_eq!(body(&format!("![\\<](a.png \"{title}\")")), expected);
+        }
+        let centered = body("![](a.png \"100 centered\")");
+        assert!(
+            centered.starts_with(
+                "<p align=\"center\" style=\"margin:0 0 0px; text-align:center;\"><img "
+            )
+        );
+        assert!(centered.contains("display:block; margin:0 auto; width:100px;"));
+    }
+
+    fn page(layout: &str, font: &str) -> String {
+        let pictures = [
+            picture("top.png", 9),
+            picture("bottom.png", 9),
+            picture("side.png", 9),
+            picture("picture-1.png", 900),
+        ];
+        let blocks = text::parse("![](a.png)");
+        html(&letter(layout), &theme(font), &blocks, &pictures, &|_| {
+            Some(3)
+        })
+    }
+
+    #[test]
+    fn puts_pictures_above_and_below() {
+        let html = page("top-bottom", "serif");
+        let row = |name: &str, alt: &str| {
+            format!(
+                "<tr><td><img src=\"{name}.png\" width=\"640\" alt=\"{alt}\" style=\"display:block; width:100%; max-width:640px; height:auto; border:0;\"></td></tr>\n"
+            )
+        };
+        for expected in [
+            row("top", "a &quot;b&quot;") + "<tr><td>\n",
+            "</td></tr>\n".to_string() + &row("bottom", "below") + "</table>",
+            "<html lang=\"de\">".into(),
+            "<title>Us &amp; you</title>".into(),
+            "bgcolor=\"#000001\"".into(),
+            "bgcolor=\"#000002\"".into(),
+            "font-family:Georgia,'Times New Roman',serif; font-size:17px; line-height:27px; color:#000003;".into(),
+            "<td class=\"gap\" width=\"52\" style=\"width:52px;".into(),
+            "<td height=\"30\" style=\"height:30px;".into(),
+            "<td height=\"36\" style=\"height:36px;".into(),
+            "src=\"picture-1.png\" width=\"536\"".into(),
+        ] {
+            assert!(html.contains(&expected), "{expected}\n{html}");
+        }
+        assert!(!html.contains("side.png"));
+        assert!(!page("top", "serif").contains("bottom.png"));
+    }
+
+    #[test]
+    fn puts_a_picture_beside_the_text() {
+        let html = page("side", "sans");
+        for expected in [
+            "<tr><td class=\"side\" width=\"190\" valign=\"top\" style=\"width:190px;\"><img src=\"side.png\" width=\"190\" alt=\"beside\"",
+            "font-family:Arial,Helvetica,sans-serif;",
+            "<td class=\"gap\" width=\"32\"",
+            "src=\"picture-1.png\" width=\"386\"",
+        ] {
+            assert!(html.contains(expected), "{expected}\n{html}");
+        }
+        assert!(!html.contains("top.png"));
+    }
+
+    #[test]
+    fn keeps_the_lines_of_a_mail_short() {
+        assert_eq!(header("Hi ~ you"), "Hi ~ you");
+        assert_eq!(header("Gr\u{fc}\u{df}e\n"), "=?UTF-8?B?R3LDvMOfZQ==?=");
+        let lines = wrapped(&[0; 100]);
+        let lines: Vec<usize> = lines.split("\r\n").map(str::len).collect();
+        assert_eq!(lines, [76, 60]);
+        // Pictures that the text does not use stay out.
+        let mail = draft("Hi", "<p>", "a\nb", &[picture("p.png", 9)], None);
+        assert!(!mail.contains("p.png"));
+    }
+
+    proptest! {
+        #[test]
+        fn a_subject_reads_back_unchanged(subject in "[ -~\u{e4}\u{1f384}]{0,60}\u{fc}") {
+            let header = header(&subject);
+            let mut read = Vec::new();
+            for line in header.split("\r\n ") {
+                prop_assert!(line.len() <= 75);
+                let word = line.strip_prefix("=?UTF-8?B?").unwrap().strip_suffix("?=").unwrap();
+                read.extend(STANDARD.decode(word).unwrap());
+            }
+            prop_assert_eq!(String::from_utf8(read).unwrap(), subject);
+        }
+
+        #[test]
+        fn the_email_changes_no_word(markdown in "([ -~\u{e4}\n]|\n\n|# |- |1\\. |> |&lt;){0,25}") {
+            let html = format!("<x>{}</x>", body(&markdown).replace("<br>", " ").replace("&#10042;", ""));
+            // Pictures have no closing tag, and they hold no words of the text.
+            prop_assume!(!html.contains("<img"));
+            let tree = roxmltree::Document::parse(&html).unwrap();
+            let shown: Vec<&str> = tree.descendants().filter(|node| node.is_text()).filter_map(|node| node.text()).collect();
+            let plain = text::plain(&text::parse(&markdown), false);
+            let squeezed = |text: &str| text.replace(char::is_whitespace, "");
+            prop_assert_eq!(squeezed(&shown.concat()), squeezed(&plain));
+        }
+    }
+}

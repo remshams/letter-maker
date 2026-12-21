@@ -277,6 +277,8 @@ fn reads_files_that_windows_programs_saved() {
         letter.write(&format!("input/{file}"), "x");
     }
     assert!(letter.build().starts_with("Words: the same"));
+    fs::rename(letter.path("input/a.txt"), letter.path("input/~a.txt")).unwrap();
+    assert!(letter.build().starts_with("Words: the same"));
 }
 
 #[test]

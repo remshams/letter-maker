@@ -321,7 +321,7 @@ fn original(job: &Path) -> Result<String> {
         // Word puts "~$a.docx" next to an open file, and macOS can add "._a.docx".
         .filter(|path| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            !name.starts_with(['~', '.'])
+            !name.starts_with("~$") && !name.starts_with("._")
         })
         .find(|path| {
             let kind = path

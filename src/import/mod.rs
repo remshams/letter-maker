@@ -1,7 +1,4 @@
 //! Starts a letter: copies the original and the pictures and writes content.md and letter.json.
-mod docx;
-pub mod original;
-
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -13,9 +10,9 @@ use anyhow::{Result, bail};
 
 use crate::{
     config::{Language, Layout, Letter, Output},
+    original::{Source, read},
     text,
 };
-use original::{Source, read};
 
 pub fn run(file: &Path, pictures: &[PathBuf], job: &Path) -> Result<()> {
     if job.join("letter.json").exists() {

@@ -60,8 +60,10 @@ flowchart TD
     main["main<br>src/main.rs<br>Reads the arguments, prints errors"]:::module
     subgraph importing ["Import"]
         import["import<br>src/import/mod.rs<br>Starts a job from the original"]:::module
-        original["original<br>src/import/original.rs<br>Reads Word, text and Markdown files"]:::module
-        docx["docx<br>src/import/docx.rs<br>Reads Word files"]:::module
+    end
+    subgraph reading ["Original"]
+        original["original<br>src/original/mod.rs<br>Reads Word, text and Markdown files"]:::module
+        docx["docx<br>src/original/docx.rs<br>Reads Word files"]:::module
     end
     subgraph building ["Build"]
         build["build<br>src/build/mod.rs<br>Writes the outputs of a job"]:::module
@@ -85,7 +87,8 @@ flowchart TD
 ```
 
 Each feature has a folder in `src/`: `import/` starts a job, `build/` writes its
-outputs. Modules that both features use stay directly in `src/`.
+outputs. Both read the original with `original/`, the import for the first time and
+the build again for the word check. `config` and `text` are shared too.
 
 The diagram is the rule. A test in
 [`tests/architecture.rs`](../../tests/architecture.rs) compares it with the code and

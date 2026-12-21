@@ -4,6 +4,7 @@ mod config;
 mod fonts;
 mod images;
 mod import;
+mod original;
 mod text;
 
 use std::path::PathBuf;

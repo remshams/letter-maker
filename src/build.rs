@@ -354,3 +354,79 @@ fn unused(job: &Path, used: &[String]) -> Vec<String> {
     out.sort();
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pictures of a job with one picture around the text that is `width` pixels wide
+    fn pictures(layout: &str, width: u32) -> (Pictures, Vec<String>) {
+        let folder = tempfile::tempdir().unwrap();
+        let theme = folder.path().join("theme");
+        fs::create_dir(&theme).unwrap();
+        DynamicImage::new_rgb8(width, 9)
+            .save(theme.join("a.png"))
+            .unwrap();
+        let slot = serde_json::json!({"file": "a.png"});
+        let job = Job {
+            folder: folder.path().into(),
+            letter: serde_json::from_value(serde_json::json!({
+                "subject": "", "language": "", "outputs": [], "layout": layout
+            }))
+            .unwrap(),
+            theme: serde_json::from_value(serde_json::json!({
+                "colors": {"page": "#ffffff", "paper": "#ffffff", "text": "#000000", "heading": "#000000"},
+                "font": "sans",
+                "images": {"top": slot, "side": slot}
+            }))
+            .unwrap(),
+            markdown: String::new(),
+            blocks: vec![],
+        };
+        let mut warnings = Vec::new();
+        (Pictures::read(&job, &mut warnings).unwrap(), warnings)
+    }
+
+    #[test]
+    fn makes_pictures_for_screen_and_paper() {
+        for (layout, screen, paper) in [("top", 1280, 2480), ("side", 380, 1100)] {
+            let (pictures, _) = pictures(layout, 3000);
+            assert_eq!(pictures.mail[0].name, format!("{layout}.png"));
+            assert_eq!(pictures.mail[0].image.width, screen);
+            assert_eq!(pictures.print[0].image.width, paper);
+        }
+    }
+
+    #[test]
+    fn warns_about_blurred_pictures() {
+        for (layout, width, count) in [("top", 639, 1), ("top", 640, 0), ("side", 190, 0)] {
+            assert_eq!(pictures(layout, width).1.len(), count);
+        }
+    }
+
+    #[test]
+    fn finds_pictures_that_are_not_used() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |file: &str, content: &str| {
+            let file = folder.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content).unwrap();
+        };
+        assert!(unused(folder.path(), &[]).is_empty());
+        for (file, content) in [
+            ("theme/same-name.jpg", "1"),
+            ("theme/other-name.jpg", "2"),
+            ("images/same-name.jpg", "3"),
+            ("images/same-content.jpg", "2"),
+            ("images/used.jpg", "4"),
+            ("images/b.jpg", "5"),
+            ("images/a.jpg", "6"),
+            ("images/.hidden", "7"),
+            ("images/folder/c.jpg", "8"),
+        ] {
+            write(file, content);
+        }
+        let used = ["images/../images/used.jpg".to_string()];
+        assert_eq!(unused(folder.path(), &used), ["a.jpg", "b.jpg"]);
+    }
+}

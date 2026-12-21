@@ -80,7 +80,7 @@ fn takes_the_pictures_out_of_a_word_file() {
     for (name, content) in [
         (
             "word/document.xml",
-            r#"<w:document xmlns:w="w" xmlns:r="r"><w:body><w:p><w:r><w:t>Hi</w:t><w:blip r:embed="p1"/></w:r></w:p></w:body></w:document>"#,
+            r#"<w:document xmlns:w="w" xmlns:r="r"><w:body><w:p><w:r><w:t>Hi</w:t><w:blip r:embed="p1"/></w:r></w:p><w:tbl/></w:body></w:document>"#,
         ),
         (
             "word/_rels/document.xml.rels",
@@ -98,6 +98,7 @@ fn takes_the_pictures_out_of_a_word_file() {
     assert_eq!(code, 0);
     assert!(stdout.contains("Subject: none found, set it in letter.json\n"));
     assert!(stdout.contains("Pictures in job/images:\n  sun.png\n"));
+    assert!(stdout.contains("WARNING: a table was imported as single paragraphs\n"));
     assert_eq!(
         fs::read_to_string(folder.path().join("job/images/sun.png")).unwrap(),
         "sun"

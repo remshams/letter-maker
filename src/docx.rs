@@ -135,8 +135,9 @@ pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
     })
 }
 
-/// A warning for each part of the document that is not imported
+/// A warning for each kind of text outside of the document that is not imported
 fn other_parts(archive: &mut Archive) -> Vec<String> {
+    let files: Vec<String> = archive.file_names().flatten().map(Into::into).collect();
     let mut has_text = |name: &str| {
         parsed(archive, name, |tree| {
             tree.descendants()
@@ -145,12 +146,18 @@ fn other_parts(archive: &mut Archive) -> Vec<String> {
         })
     };
     [
-        ("word/footnotes.xml", "footnotes"),
-        ("word/header1.xml", "a page header"),
-        ("word/footer1.xml", "a page footer"),
+        ("word/footnotes", "footnotes"),
+        ("word/endnotes", "endnotes"),
+        // A document can have several, for example one for the first page.
+        ("word/header", "a page header"),
+        ("word/footer", "a page footer"),
     ]
     .into_iter()
-    .filter(|(name, _)| has_text(name))
+    .filter(|(start, _)| {
+        files
+            .iter()
+            .any(|name| name.starts_with(start) && has_text(name))
+    })
     .map(|(_, what)| format!("the document has {what}, which was not imported"))
     .collect()
 }
@@ -225,10 +232,12 @@ fn bullets(archive: &mut Archive) -> HashMap<(String, String), bool> {
             let (Some(id), Some(kind)) = (attr(list, "numId"), kind) else {
                 continue;
             };
-            let definition = tree.descendants().find(|node| {
+            let Some(definition) = tree.descendants().find(|node| {
                 node.has_tag_name_local("abstractNum") && attr(*node, "abstractNumId") == Some(kind)
-            });
-            for level in definition.iter().flat_map(|node| node.children()) {
+            }) else {
+                continue;
+            };
+            for level in definition.children() {
                 if let Some(depth) = attr(level, "ilvl") {
                     let bullet =
                         matches!(value(Some(level), "numFmt"), None | Some("bullet" | "none"));
@@ -865,11 +874,16 @@ mod tests {
         let parts = [
             ("word/footnotes.xml", "<w:t>note</w:t>"),
             ("word/header1.xml", "<w:t> </w:t><w:x>y</w:x>"),
+            ("word/header2.xml", "<w:t>page</w:t>"),
+            ("word/footer1.xml", "<w:t> </w:t>"),
         ];
         let read = document_with(&paragraph("a"), &parts);
         assert_eq!(
             read.warnings,
-            ["the document has footnotes, which was not imported"]
+            [
+                "the document has footnotes, which was not imported",
+                "the document has a page header, which was not imported"
+            ]
         );
     }
 

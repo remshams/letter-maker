@@ -61,6 +61,22 @@ pub fn unreadable(theme: &Theme) -> Vec<String> {
     .collect()
 }
 
+const BIG_MAIL: usize = 5_000_000;
+
+pub fn email(subject: &str, size: usize) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if subject.trim().is_empty() {
+        warnings.push("the email has no subject. Set it in letter.json.".into());
+    }
+    if size > BIG_MAIL {
+        warnings.push(format!(
+            "the email has {} MB. Some mail servers reject big mails.",
+            size / 1_000_000
+        ));
+    }
+    warnings
+}
+
 /// Characters that the PDF would show as empty boxes, such as emojis.
 pub fn missing_letters(text: &str) -> Vec<char> {
     let mut fonts = resvg::usvg::fontdb::Database::new();

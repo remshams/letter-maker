@@ -148,7 +148,9 @@ word.
 
 ## Tests and quality gates
 
-Unit tests sit next to the code. The `pre-push` hook checks the last commit of each
+Unit tests sit next to the code. Rules that must hold for every text, such as "building
+an import changes no word", are property tests with `proptest`. The end-to-end tests in
+[`tests/`](../../tests) run the program as a user would. The `pre-push` hook checks the last commit of each
 pushed branch ([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
 [`scripts/check.sh`](../../scripts/check.sh) runs rustfmt, clippy, cargo-machete, the
 tests with coverage, and the CRAP scores.

@@ -51,7 +51,7 @@ fn name(module: &[String]) -> String {
 
 /// Every module of the program with its code. `a.rs` and `a/mod.rs` are `a`, `a/b.rs` is `a::b`.
 fn files(folder: &Path, parent: &[String]) -> Vec<(Module, String)> {
-    let mut files = Vec::new();
+    let mut found = Vec::new();
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         let stem = path.file_stem().unwrap().to_str().unwrap();
@@ -60,12 +60,12 @@ fn files(folder: &Path, parent: &[String]) -> Vec<(Module, String)> {
             module.push(stem.into());
         }
         if path.is_dir() {
-            files.extend(self::files(&path, &module));
+            found.extend(files(&path, &module));
         } else if path.extension().is_some_and(|ending| ending == "rs") {
-            files.push((module, fs::read_to_string(&path).unwrap()));
+            found.push((module, fs::read_to_string(&path).unwrap()));
         }
     }
-    files
+    found
 }
 
 fn is_colons(tokens: &[TokenTree], i: usize) -> bool {
@@ -77,14 +77,14 @@ fn is_colons(tokens: &[TokenTree], i: usize) -> bool {
 /// Tokens leave out comments and strings, but keep macros and tests. Inside `{}` after `::`, a name alone is a path too.
 fn paths(source: TokenStream, shortest: usize) -> Vec<Vec<String>> {
     let tokens: Vec<TokenTree> = source.into_iter().collect();
-    let mut paths = Vec::new();
+    let mut found = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
         let token = &tokens[i];
         i += 1;
         let TokenTree::Ident(first) = token else {
             if let TokenTree::Group(group) = token {
-                paths.extend(self::paths(group.stream(), 2));
+                found.extend(paths(group.stream(), 2));
             }
             continue;
         };
@@ -93,22 +93,23 @@ fn paths(source: TokenStream, shortest: usize) -> Vec<Vec<String>> {
             i += 3;
             match &tokens[i - 1] {
                 TokenTree::Group(group) => {
-                    let inner = self::paths(group.stream(), 1).into_iter();
-                    paths.extend(inner.map(|inner| [path.clone(), inner].concat()));
+                    let inner = paths(group.stream(), 1).into_iter();
+                    found.extend(inner.map(|inner| [path.clone(), inner].concat()));
                     path.clear();
                 }
                 next => path.push(next.to_string()),
             }
         }
         if path.len() >= shortest {
-            paths.push(path);
+            found.push(path);
         }
     }
-    paths
+    found
 }
 
 /// The module of the program that a path in `from` leads to, if it leads to another one.
 /// A path starts at the root with `crate`, else at `from` or, after `use crate::a`, at the root.
+/// Items in `main` count as no module: `crate::{a as b}` would else lead to `main` through `as` and `b`.
 fn target(modules: &BTreeSet<Module>, from: &[String], path: &[String]) -> Option<Module> {
     assert!(
         path[0] != "super" || path[1] == "*",
@@ -118,13 +119,16 @@ fn target(modules: &BTreeSet<Module>, from: &[String], path: &[String]) -> Optio
     let found = match path[0].as_str() {
         "crate" => deepest(modules, &[], &path[1..]),
         "self" => deepest(modules, from, &path[1..]),
-        _ => Some(deepest(modules, from, path))
-            .filter(|found| found.len() > from.len())
-            .unwrap_or_else(|| deepest(modules, &[], path)),
+        _ => {
+            let inside = deepest(modules, from, path);
+            if inside.len() > from.len() {
+                inside
+            } else {
+                deepest(modules, &[], path)
+            }
+        }
     };
-    // A path that leads nowhere ends at the root, but only `crate::` really means `main`.
-    let is_main = found.is_empty() && path[0] != "crate";
-    (found != from && !is_main && modules.contains(&found)).then_some(found)
+    (found != from && !found.is_empty()).then_some(found)
 }
 
 /// The last module on the way from `start` along `path`
@@ -210,6 +214,15 @@ fn circle(mut uses: Uses) -> Vec<String> {
 fn modules_follow_the_diagram() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let document = fs::read_to_string(root.join(DOCUMENT)).unwrap();
+    let actual = actual(&files(&root.join("src"), &[]));
+    let problems = problems(&allowed(&document), &actual);
+    assert!(problems.is_empty(), "\n{}\n", problems.join("\n"));
+}
+
+#[test]
+fn names_only_files_that_exist() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let document = fs::read_to_string(root.join(DOCUMENT)).unwrap();
     for path in document
         .split("<br>")
         .filter(|part| part.starts_with("src/"))
@@ -219,9 +232,6 @@ fn modules_follow_the_diagram() {
             "{DOCUMENT} names {path}, but it does not exist. Correct the path."
         );
     }
-    let actual = actual(&files(&root.join("src"), &[]));
-    let problems = problems(&allowed(&document), &actual);
-    assert!(problems.is_empty(), "\n{}\n", problems.join("\n"));
 }
 
 /// A module from its path in a test, such as `a::b`
@@ -256,9 +266,10 @@ fn finds_the_modules_in_every_kind_of_path() {
         // crate::comment
         fn f() { println!("crate::text {}", crate::j::Z); std::k(); }
         mod tests { use super::*; use crate::l::{h}; m::n(); self::o::p(); }
+        use crate::{q as r, s::T as U};
     "#;
     let names = [
-        "a", "b", "c", "d", "d::e", "d::e::g", "i", "j", "l", "x::m", "x::o",
+        "main", "a", "b", "c", "d", "d::e", "d::e::g", "i", "j", "l", "q", "s", "x", "x::m", "x::o",
     ];
     let modules: BTreeSet<Module> = names.iter().map(|name| module(name)).collect();
     let mut found: Vec<_> = paths(source.parse().unwrap(), 2)
@@ -268,8 +279,9 @@ fn finds_the_modules_in_every_kind_of_path() {
         .collect();
     found.sort();
     found.dedup();
-    let mut expected = names.to_vec();
-    expected.retain(|name| *name != "d");
+    let expected = [
+        "a", "b", "c", "d::e", "d::e::g", "i", "j", "l", "q", "s", "x::m", "x::o",
+    ];
     assert_eq!(found, expected);
 }
 
@@ -284,7 +296,7 @@ fn leads_to_the_deepest_module_but_not_back() {
     assert_eq!(target("main", "a::b::f"), Some("b".into()));
     assert_eq!(target("a", "b::f"), Some("b".into()));
     assert_eq!(target("a::b", "crate::a::f"), Some("a".into()));
-    assert_eq!(target("a", "crate::f"), Some("main".into()));
+    assert_eq!(target("a", "crate::f"), None);
     assert_eq!(target("a", "crate::a::f"), None);
     assert_eq!(target("main", "crate::f"), None);
     assert_eq!(target("a::b", "a::f"), Some("a".into()));
@@ -329,33 +341,28 @@ fn finds_the_module_of_each_file() {
 #[test]
 fn finds_every_difference() {
     let boxes = "a[\"a\"]\n b[\"b\"]\n c[\"c\"]\n main[\"m\"]\n";
-    let files = [
-        ("main", "fn main() { run(a::f, &b::f) }"),
-        ("a", "use c::x;"),
-        ("a::c", ""),
-        ("b", ""),
-    ];
     let right =
         format!("{boxes} subgraph feature [\"A feature\"]\n main --> a & b\n a --> c\n end");
+    let main = ("main", "fn main() { run(a::f, &b::f) }");
+    let files = [main, ("a", "use c::x;"), ("a::c", ""), ("b", "")];
     assert!(check(&right, &files).is_empty());
+    let wrong = format!("{boxes} main --> a\n a --> b & c");
     assert_eq!(
-        check(&format!("{boxes} main --> a\n a --> b & c"), &files),
+        check(&wrong, &files),
         ["it shows that a uses b", "main uses b"]
     );
-    let files = [files[0], ("a", "use crate::b;"), files[2], files[3]];
+
+    let files = [main, ("a", "use crate::b;"), ("a::c", ""), ("b", "")];
     assert_eq!(
         check(&right, &files),
         ["a uses b", "it shows that a uses c"]
     );
-    let more = [&files[..], &[("d", "")]].concat();
-    assert_eq!(
-        check(&format!("{right}\n a --> b"), &more)[1..],
-        ["it has no box for d"]
-    );
-    assert_eq!(
-        check(&format!("{right}\n a --> b\n d[\"d\"]"), &files)[1..],
-        ["it has a box for d"]
-    );
+
+    let files = [main, ("a", "use c::x;"), ("a::c", ""), ("b", ""), ("d", "")];
+    assert_eq!(check(&right, &files), ["it has no box for d"]);
+    let files = [main, ("a", "use c::x;"), ("a::c", ""), ("b", "")];
+    let more = format!("{right}\n d[\"d\"]");
+    assert_eq!(check(&more, &files), ["it has a box for d"]);
 }
 
 #[test]

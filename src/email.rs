@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use crate::{
     config::{Font, Layout, Letter, Theme},
     images::Encoded,
-    text::{Block, Inline},
+    text::{self, Block, Inline, Width},
 };
 
 const WIDTH: u32 = 640;
@@ -38,10 +38,14 @@ impl Html<'_> {
                 Inline::Strong(inner) => format!("<strong>{}</strong>", self.inlines(inner)),
                 Inline::Emphasis(inner) => format!("<em>{}</em>", self.inlines(inner)),
                 Inline::Link(url, inner) => format!("<a href=\"{}\" style=\"color:{};\">{}</a>", escape(url), self.theme.colors.heading, self.inlines(inner)),
-                Inline::Image { file, alt, width } => (self.file)(file).map_or(String::new(), |i| {
+                Inline::Image { file, alt, width, centered } => (self.file)(file).map_or(String::new(), |i| {
                     let Picture { name, image } = &self.pictures[i];
-                    let width = width.unwrap_or(image.width).min(self.space);
-                    format!("<img src=\"{name}\" width=\"{width}\" alt=\"{}\" style=\"display:block; width:{width}px; max-width:100%; height:auto; border:0;\">", escape(alt))
+                    let width = match width.unwrap_or(Width::Pixels(image.width)) {
+                        Width::Pixels(width) => width.min(self.space),
+                        Width::Share(share) => (self.space as f64 * share).round() as u32,
+                    };
+                    let margin = if *centered { " margin:0 auto;" } else { "" };
+                    format!("<img src=\"{name}\" width=\"{width}\" alt=\"{}\" style=\"display:block;{margin} width:{width}px; max-width:100%; height:auto; border:0;\">", escape(alt))
                 }),
             })
             .collect()
@@ -60,6 +64,8 @@ impl Html<'_> {
                         let level = (*level).min(3);
                         format!("<h{level} style=\"margin:0 0 {below}px; font-size:{size}px; line-height:{line}px; font-weight:normal; color:{};\">{}</h{level}>\n", self.theme.colors.heading, self.inlines(inner))
                     }
+                    // Outlook ignores the margin of a picture, but not the alignment of the paragraph.
+                    Block::Paragraph(inner) if text::centered(inner) => format!("<p align=\"center\" style=\"margin:0 0 {below}px; text-align:center;\">{}</p>\n", self.inlines(inner)),
                     Block::Paragraph(inner) => format!("<p style=\"margin:0 0 {below}px;\">{}</p>\n", self.inlines(inner)),
                     Block::List { start, items } => {
                         let items: String = items.iter().map(|item| format!("<li style=\"margin:0 0 4px;\">{}</li>\n", self.blocks(item, 4))).collect();

@@ -22,6 +22,7 @@ artwork is free ([ADR 0002](adr/0002-fixed-layouts-with-free-artwork.md)).
 - **Theme**: the colors, the font family and the artwork of a letter.
 - **Layout**: where the artwork stands: `top`, `top-bottom` or `side`.
 - **Slot**: one place for artwork in a layout: `top`, `bottom` or `side`.
+- **Artwork**: the picture of a slot, with its description and how it is cropped.
 - **Output**: one kind of result: `email`, `html`, `pdf` or `markdown`.
 - **Word check**: the comparison of the text with the original. The build stops when a
   word differs, unless the user asked for the change.

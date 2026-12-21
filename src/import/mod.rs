@@ -12,7 +12,7 @@ use std::{
 use anyhow::{Result, bail};
 
 use crate::{
-    config::{Layout, Letter, Output},
+    config::{Language, Layout, Letter, Output},
     text,
 };
 use original::{Source, read};
@@ -39,7 +39,7 @@ pub fn run(file: &Path, pictures: &[PathBuf], job: &Path) -> Result<()> {
     )?;
     let letter = Letter {
         subject: source.subject.clone(),
-        language: language(&source.plain).into(),
+        language: language(&source.plain),
         outputs: vec![Output::Email, Output::Pdf],
         layout: Layout::TopBottom,
         attach_pdf: false,
@@ -67,11 +67,12 @@ fn name(path: &Path) -> &OsStr {
     path.file_name().unwrap_or_default()
 }
 
-fn language(text: &str) -> &'static str {
+fn language(text: &str) -> Language {
     let text = text.to_lowercase();
     let words = [" und ", " die ", " der ", " wir ", " für "];
     let found = words.iter().filter(|word| text.contains(*word)).count();
-    if found >= 2 { "de" } else { "en" }
+    let code = if found >= 2 { "de" } else { "en" };
+    Language::try_from(code.to_string()).expect("de and en are language codes")
 }
 
 fn write(
@@ -158,7 +159,7 @@ mod tests {
 
     #[test]
     fn guesses_the_language() {
-        assert_eq!(language("Danke und Gruß an die Gäste"), "de");
-        assert_eq!(language("Wine und Brot"), "en");
+        assert_eq!(language("Danke und Gruß an die Gäste").as_str(), "de");
+        assert_eq!(language("Wine und Brot").as_str(), "en");
     }
 }

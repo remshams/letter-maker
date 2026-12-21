@@ -8,7 +8,10 @@ use image::{
 };
 use resvg::{tiny_skia, usvg};
 
-use crate::{config::Slot, fonts::FONTS};
+use crate::{
+    config::{Artwork, Color},
+    fonts::FONTS,
+};
 
 /// A picture that is ready for an output
 pub struct Picture {
@@ -118,29 +121,27 @@ fn drawing(path: &Path, width: u32) -> Result<DynamicImage> {
     Ok(image.into())
 }
 
-pub fn crop(image: DynamicImage, slot: &Slot) -> DynamicImage {
-    let Some(ratio) = slot.ratio.filter(|ratio| *ratio > 0.0) else {
+pub fn crop(image: DynamicImage, artwork: &Artwork) -> DynamicImage {
+    let Some(ratio) = artwork.ratio.map(|ratio| ratio.get()) else {
         return image;
     };
+    let [x, y] = artwork.focus.get();
     let (width, height) = (image.width() as f64, image.height() as f64);
     let (w, h) = (width.min(height * ratio), height.min(width / ratio));
-    let at = |free: f64, focus: f64| (free * focus.clamp(0.0, 1.0)).round() as u32;
+    let at = |free: f64, focus: f64| (free * focus).round() as u32;
     image.crop_imm(
-        at(width - w, slot.focus[0]),
-        at(height - h, slot.focus[1]),
+        at(width - w, x),
+        at(height - h, y),
         (w.round() as u32).max(1),
         (h.round() as u32).max(1),
     )
 }
 
 /// Puts the picture on a plain color, so that mail programs cannot show another color through it.
-pub fn flatten(image: &DynamicImage, color: &str) -> DynamicImage {
-    let part = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(255);
-    let mut out = RgbaImage::from_pixel(
-        image.width(),
-        image.height(),
-        Rgba([part(1), part(3), part(5), 255]),
-    );
+pub fn flatten(image: &DynamicImage, color: &Color) -> DynamicImage {
+    let [red, green, blue] = color.rgb();
+    let mut out =
+        RgbaImage::from_pixel(image.width(), image.height(), Rgba([red, green, blue, 255]));
     image::imageops::overlay(&mut out, image, 0, 0);
     DynamicImage::ImageRgba8(out)
 }
@@ -195,19 +196,15 @@ mod tests {
 
     use super::*;
 
-    fn slot(ratio: Option<f64>, focus: [f64; 2]) -> Slot {
-        Slot {
-            file: String::new(),
-            alt: String::new(),
-            ratio,
-            focus,
-        }
+    fn artwork(ratio: Option<f64>, focus: [f64; 2]) -> Artwork {
+        let json = serde_json::json!({"file": "", "ratio": ratio, "focus": focus});
+        serde_json::from_value(json).unwrap()
     }
 
     /// The size of the crop and the color at its upper left corner, which holds the original place
-    fn cropped(slot: &Slot) -> (u32, u32, [u8; 2]) {
+    fn cropped(artwork: &Artwork) -> (u32, u32, [u8; 2]) {
         let image = RgbaImage::from_fn(100, 200, |x, y| Rgba([x as u8, y as u8, 0, 255]));
-        let image = crop(image.into(), slot).to_rgba8();
+        let image = crop(image.into(), artwork).to_rgba8();
         let corner = image.get_pixel(0, 0);
         (image.width(), image.height(), [corner[0], corner[1]])
     }
@@ -218,20 +215,19 @@ mod tests {
             (Some(2.0), [0.5, 1.0], (100, 50, [0, 150])),
             (Some(2.0), [0.5, 0.2], (100, 50, [0, 30])),
             (Some(0.25), [0.5, 0.5], (50, 200, [25, 0])),
-            (Some(0.25), [9.0, 0.5], (50, 200, [50, 0])),
+            (Some(0.25), [1.0, 0.5], (50, 200, [50, 0])),
             (Some(0.5), [1.0, 1.0], (100, 200, [0, 0])),
-            (Some(0.0), [1.0, 1.0], (100, 200, [0, 0])),
             (None, [1.0, 1.0], (100, 200, [0, 0])),
             (Some(1000.0), [0.0, 0.0], (100, 1, [0, 0])),
         ] {
-            assert_eq!(cropped(&slot(ratio, focus)), expected);
+            assert_eq!(cropped(&artwork(ratio, focus)), expected);
         }
     }
 
     #[test]
     fn fills_clear_parts_with_the_color() {
         let image = RgbaImage::from_fn(2, 1, |x, _| Rgba([200, 100, 50, 255 * x as u8]));
-        let image = flatten(&image.into(), "#102030").to_rgba8();
+        let image = flatten(&image.into(), &"#102030".to_string().try_into().unwrap()).to_rgba8();
         assert_eq!(image.dimensions(), (2, 1));
         assert_eq!(image.get_pixel(0, 0).0, [16, 32, 48, 255]);
         assert_eq!(image.get_pixel(1, 0).0, [200, 100, 50, 255]);

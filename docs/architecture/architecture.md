@@ -17,8 +17,8 @@ artwork is free ([ADR 0002](adr/0002-fixed-layouts-with-free-artwork.md)).
 - **Build**: the step that writes the outputs of a job.
 - **Picture note**: a line such as `[Picture: cookies.jpg, small]` in the original. It
   marks where a picture goes. The import replaces it with the picture.
-- **Block**: a part of the text, such as a paragraph, heading or list. Every output is
-  drawn from the same blocks.
+- **Block**: a part of the text, such as a paragraph, heading or list. The email, web
+  page and PDF are drawn from the same blocks.
 - **Theme**: the colors, the font family and the artwork of a letter.
 - **Layout**: where the artwork stands: `top`, `top-bottom` or `side`.
 - **Slot**: one place for artwork in a layout: `top`, `bottom` or `side`.

@@ -57,10 +57,13 @@ title: Modules of the letter-maker program
 ---
 flowchart TD
     main["main<br>src/main.rs<br>Reads the arguments, prints errors"]:::module
-    import["import<br>src/import.rs<br>Starts a job from the original"]:::module
+    subgraph importing ["Import"]
+        import["import<br>src/import/mod.rs<br>Starts a job from the original"]:::module
+        original["original<br>src/import/original.rs<br>Reads Word, text and Markdown files"]:::module
+        docx["docx<br>src/import/docx.rs<br>Reads Word files"]:::module
+    end
     build["build<br>src/build.rs<br>Writes the outputs of a job"]:::module
     check["check<br>src/check.rs<br>Word check, contrast, missing characters, email"]:::module
-    docx["docx<br>src/docx.rs<br>Reads Word files"]:::module
     email["email<br>src/email.rs<br>Draws the email, writes the draft"]:::module
     pdf["pdf<br>src/pdf.rs<br>Draws the PDF with Typst"]:::module
     images["images<br>src/images.rs<br>Reads, crops and saves pictures"]:::module
@@ -68,8 +71,9 @@ flowchart TD
     config["config<br>src/config.rs<br>letter.json and theme.json"]:::module
     text["text<br>src/text.rs<br>Markdown, blocks and picture notes"]:::module
     main --> import & build
-    build --> import & check & email & pdf & images & config & text
-    import --> docx & config & text
+    build --> original & check & email & pdf & images & config & text
+    import --> original & config & text
+    original --> docx & text
     docx --> text
     check --> config & fonts & text
     email --> config & images & text

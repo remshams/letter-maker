@@ -12,7 +12,7 @@ use crate::{
     config::{Letter, Output, Theme},
     email,
     images::{self, Picture},
-    import, pdf,
+    pdf,
     text::{self, Block},
 };
 
@@ -328,7 +328,7 @@ fn original(job: &Path) -> Result<String> {
                 .to_lowercase();
             ["docx", "txt", "text", "md", "markdown"].contains(&kind.as_str())
         });
-    Ok(import::read(
+    Ok(crate::import::original::read(
         &file.with_context(|| format!("{} does not hold the original text", folder.display()))?,
         &[],
     )?

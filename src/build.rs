@@ -105,6 +105,10 @@ impl Job {
         self.letter.outputs.contains(&output)
     }
 
+    fn attaches_pdf(&self) -> bool {
+        self.letter.attach_pdf && self.wants(Output::Email)
+    }
+
     /// Stops when words changed, unless letter.json allows it.
     fn changes(&self) -> Result<Vec<String>> {
         let changes = check::changes(&original(&self.folder)?, &text::plain(&self.blocks, false));
@@ -148,9 +152,9 @@ impl Pictures {
             pictures.add(&format!("picture-{}", i + 1), &image, EMAIL, PRINT)?;
         }
         warnings.extend(text::notes_inside(&text::plain(&job.blocks, false)));
-        for picture in unused(&job.folder, &pictures.files) {
-            warnings.push(format!("the picture {picture} is not in the letter. Ask the user where it belongs, unless it only shows the style."));
-        }
+        warnings.extend(unused(&job.folder, &pictures.files).iter().map(|picture| {
+            format!("the picture {picture} is not in the letter. Ask the user where it belongs, unless it only shows the style.")
+        }));
         Ok(pictures)
     }
 
@@ -226,22 +230,15 @@ fn pdf(
     outputs: &mut Outputs,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>> {
-    let attach = job.letter.attach_pdf && job.wants(Output::Email);
-    if !attach && !job.wants(Output::Pdf) {
+    if !job.attaches_pdf() && !job.wants(Output::Pdf) {
         return Ok(None);
     }
-    let missing = check::missing_letters(&text::plain(&job.blocks, false));
-    if !missing.is_empty() {
-        warnings.push(format!(
-            "the PDF fonts do not have these characters: {}",
-            missing.iter().collect::<String>()
-        ));
-    }
+    warnings.extend(check::letters(&text::plain(&job.blocks, false)));
     let bytes = pages(job, pictures, warnings)?;
     if job.wants(Output::Pdf) {
         outputs.save("letter.pdf", &bytes)?;
     }
-    Ok(attach.then_some(bytes))
+    Ok(job.attaches_pdf().then_some(bytes))
 }
 
 fn pages(job: &Job, pictures: &Pictures, warnings: &mut Vec<String>) -> Result<Vec<u8>> {
@@ -269,17 +266,17 @@ fn email(
     let html = email::html(&job.letter, &job.theme, &job.blocks, &pictures.mail, &find);
     let page = email::standalone(&html, &pictures.mail);
     outputs.save("letter.html", page.as_bytes())?;
-    if job.wants(Output::Email) {
-        let subject = &job.letter.subject;
-        let plain = text::plain(&job.blocks, true);
-        let pdf = pdf.map(|bytes| ("letter.pdf", bytes));
-        let draft = email::draft(subject, &html, &plain, &pictures.mail, pdf);
-        warnings.extend(check::email(subject, draft.len()));
-        outputs.save("letter.eml", draft.as_bytes())?;
-        // The same mail as a template, which Outlook for Mac opens as a new mail
-        outputs.save("letter.emltpl", draft.as_bytes())?;
+    if !job.wants(Output::Email) {
+        return Ok(());
     }
-    Ok(())
+    let subject = &job.letter.subject;
+    let plain = text::plain(&job.blocks, true);
+    let pdf = pdf.map(|bytes| ("letter.pdf", bytes));
+    let draft = email::draft(subject, &html, &plain, &pictures.mail, pdf);
+    warnings.extend(check::email(subject, draft.len()));
+    outputs.save("letter.eml", draft.as_bytes())?;
+    // The same mail as a template, which Outlook for Mac opens as a new mail
+    outputs.save("letter.emltpl", draft.as_bytes())
 }
 
 fn markdown(job: &Job, pictures: &[String], outputs: &mut Outputs) -> Result<()> {
@@ -395,6 +392,15 @@ mod tests {
             assert_eq!(pictures.mail[0].image.width, screen);
             assert_eq!(pictures.print[0].image.width, paper);
         }
+    }
+
+    #[test]
+    fn finds_the_pictures_of_the_text_behind_the_others() {
+        let (mut pictures, _) = pictures("top", 700);
+        pictures.files = vec!["a.jpg".into(), "b.jpg".into()];
+        assert_eq!(pictures.find("a.jpg"), Some(1));
+        assert_eq!(pictures.find("b.jpg"), Some(2));
+        assert_eq!(pictures.find("c.jpg"), None);
     }
 
     #[test]

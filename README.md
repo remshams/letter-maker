@@ -31,7 +31,7 @@ Unpack `dist/letter-maker-<system>.zip` into the skills folder of the agent, for
 ## Known limits
 
 - Pictures don't move. A GIF shows its first frame.
-- Tables in Word files become paragraphs. Footnotes, headers and footers are left out with a warning.
+- Tables in Word files become paragraphs. Footnotes, endnotes, headers, footers, symbols, WordArt, SmartArt and charts are left out with a warning.
 - Outlook for Mac can change the colors in dark mode.
 - The email uses Georgia or Arial. The PDF uses Gelasio or Arimo, free fonts with the same widths.
 

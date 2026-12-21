@@ -26,6 +26,8 @@ checkout() {
     if [ ! -d "$1/.git" ]; then git clone --quiet --no-checkout "$root" "$1"; fi
     git -C "$1" fetch --quiet "$root" "$commit"
     git -C "$1" checkout --quiet --force --detach "$commit"
+    # Failing property tests save their input, which would make the next run depend on the last one.
+    git -C "$1" clean --quiet --force -d
 }
 
 echo "Checking ${commit:0:7}"

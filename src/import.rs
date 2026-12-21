@@ -353,8 +353,10 @@ mod tests {
 
     #[test]
     fn warns_about_notes() {
-        let source = source("a.txt", "a [Bild: cookies] b\n[Bild: cookies, smal]").unwrap();
-        assert_eq!(source.warnings.len(), 2);
+        for name in ["a.txt", "a.md"] {
+            let source = source(name, "a [Bild: cookies] b\n[Bild: cookies, smal]").unwrap();
+            assert_eq!(source.warnings.len(), 2);
+        }
     }
 
     #[test]

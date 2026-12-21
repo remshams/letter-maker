@@ -1,4 +1,6 @@
 //! The text of a letter as blocks, read from Markdown. Every output is made from these blocks.
+use std::{iter::Peekable, num::NonZeroU32};
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use unicode_normalization::UnicodeNormalization;
 
@@ -39,32 +41,34 @@ pub enum Block {
 }
 
 pub fn parse(markdown: &str) -> Vec<Block> {
-    let events: Vec<Event> = parser(markdown).collect();
-    blocks(&mut events.into_iter().peekable())
+    blocks(&mut parser(markdown).peekable())
 }
 
 fn parser(markdown: &str) -> Parser<'_> {
     Parser::new_ext(markdown, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
 }
 
+/// The name of each size and position, and the words for it
+const LOOK_WORDS: [(&str, &[&str]); 5] = [
+    ("small", &["small", "klein"]),
+    ("medium", &["medium", "mittel"]),
+    ("full", &["full", "large", "voll", "groß"]),
+    (
+        "centered",
+        &["centered", "centred", "center", "zentriert", "mitte"],
+    ),
+    ("left", &["left", "links"]),
+];
+
 /// The English name of a size or position. A number stays as it is.
 fn look_word(word: &str) -> Option<String> {
     let word = word.trim().to_lowercase();
-    let name = match word.as_str() {
-        "small" | "klein" => "small",
-        "medium" | "mittel" => "medium",
-        "full" | "large" | "voll" | "groß" => "full",
-        "centered" | "centred" | "center" | "zentriert" | "mitte" => "centered",
-        "left" | "links" => "left",
-        _ => {
-            return word
-                .parse::<u32>()
-                .ok()
-                .filter(|width| *width > 0)
-                .map(|width| width.to_string());
-        }
-    };
-    Some(name.into())
+    let name = LOOK_WORDS
+        .iter()
+        .find(|(_, words)| words.contains(&word.as_str()))
+        .map(|(name, _)| name.to_string());
+    let number = || word.parse::<NonZeroU32>().ok();
+    name.or_else(|| number().map(|width| width.to_string()))
 }
 
 /// Width and position from a picture title. Any other title is only a title.
@@ -131,7 +135,7 @@ fn split_note<'a>(rest: &'a str, names: &[String]) -> (&'a str, Vec<&'a str>) {
     let cuts: Vec<(&str, &str)> = std::iter::once((rest, ""))
         .chain(
             rest.rmatch_indices(',')
-                .map(|(i, _)| (&rest[..i], &rest[i + 1..])),
+                .map(|(i, comma)| (&rest[..i], rest[i..].trim_start_matches(comma))),
         )
         .collect();
     let (file, words) = cuts
@@ -227,6 +231,10 @@ pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) ->
 
 /// Replaces the picture notes in a Markdown file and corrects the paths of the supplied pictures.
 pub fn place_pictures(markdown: &str, names: &[String], warnings: &mut Vec<String>) -> String {
+    correct_paths(&replace_notes(markdown, names, warnings), names)
+}
+
+fn replace_notes(markdown: &str, names: &[String], warnings: &mut Vec<String>) -> String {
     let mut lines: Vec<String> = Vec::new();
     for line in markdown.split('\n') {
         // Some programs write \[ instead of [.
@@ -240,11 +248,12 @@ pub fn place_pictures(markdown: &str, names: &[String], warnings: &mut Vec<Strin
         }
         lines.extend([String::new(), picture, String::new()]);
     }
-    let mut out = lines.join("\n");
+    lines.join("\n")
+}
 
+fn correct_paths(markdown: &str, names: &[String]) -> String {
+    let mut events = parser(markdown).into_offset_iter();
     let mut changes = Vec::new();
-    let text = out.clone();
-    let mut events = parser(&text).into_offset_iter();
     while let Some((event, range)) = events.next() {
         let Event::Start(Tag::Image {
             dest_url, title, ..
@@ -252,19 +261,13 @@ pub fn place_pictures(markdown: &str, names: &[String], warnings: &mut Vec<Strin
         else {
             continue;
         };
-        let mut alt = String::new();
-        for (event, _) in events.by_ref() {
-            match event {
-                Event::End(TagEnd::Image) => break,
-                Event::Text(part) | Event::Code(part) => alt += &part,
-                Event::SoftBreak => alt.push(' '),
-                _ => {}
-            }
-        }
+        let mut inner = events.by_ref().map(|(event, _)| event).peekable();
+        let alt = plain_inlines(&inlines(None, &mut inner));
         if let Some(name) = supplied(&dest_url.replace("%20", " "), names) {
             changes.push((range, picture(&format!("images/{name}"), &alt, &title)));
         }
     }
+    let mut out = markdown.to_string();
     for (range, picture) in changes.into_iter().rev() {
         out.replace_range(range, &picture);
     }
@@ -282,108 +285,130 @@ pub fn centered(inlines: &[Inline]) -> bool {
         .any(|inline| matches!(inline, Inline::Image { centered: true, .. }))
 }
 
-type Events<'a> = std::iter::Peekable<std::vec::IntoIter<Event<'a>>>;
+/// True for an event that ends the text before it, which can happen inside a list item
+fn starts_block(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Rule
+            | Event::Start(
+                Tag::Heading { .. }
+                    | Tag::Paragraph
+                    | Tag::CodeBlock(_)
+                    | Tag::HtmlBlock
+                    | Tag::MetadataBlock(_)
+                    | Tag::BlockQuote(_)
+                    | Tag::List(_)
+            )
+    )
+}
 
 /// Reads blocks up to the end tag of the parent, which it consumes.
-fn blocks(events: &mut Events) -> Vec<Block> {
+fn blocks<'a, I: Iterator<Item = Event<'a>>>(events: &mut Peekable<I>) -> Vec<Block> {
     let mut out = Vec::new();
-    while let Some(event) = events.peek() {
+    while let Some(event) = events.next() {
         match event {
-            Event::End(_) => {
-                events.next();
-                break;
-            }
-            Event::Rule => {
-                events.next();
-                out.push(Block::Rule);
-            }
-            Event::Start(tag) => {
-                let tag = tag.clone();
-                match tag {
-                    Tag::Heading { level, .. } => {
-                        events.next();
-                        out.push(Block::Heading(level as u8, inlines(events)));
-                    }
-                    Tag::Paragraph | Tag::CodeBlock(_) | Tag::HtmlBlock => {
-                        events.next();
-                        out.push(Block::Paragraph(inlines(events)));
-                    }
-                    Tag::MetadataBlock(_) => {
-                        events.next();
-                        inlines(events);
-                    }
-                    Tag::BlockQuote(_) => {
-                        events.next();
-                        out.push(Block::Quote(blocks(events)));
-                    }
-                    Tag::List(start) => {
-                        events.next();
-                        let mut items = Vec::new();
-                        while let Some(Event::Start(Tag::Item)) = events.next() {
-                            items.push(blocks(events));
-                        }
-                        out.push(Block::List { start, items });
-                    }
-                    // The text of a tight list item has no paragraph around it.
-                    _ => out.push(Block::Paragraph(inlines(events))),
-                }
-            }
-            _ => out.push(Block::Paragraph(inlines(events))),
+            Event::End(_) => break,
+            Event::Rule => out.push(Block::Rule),
+            event if starts_block(&event) => out.extend(block(event, events)),
+            // The text of a tight list item has no paragraph around it.
+            event => out.push(Block::Paragraph(inlines(Some(event), events))),
         }
     }
     out
 }
 
-/// Reads inline content. Consumes the end tag of its parent, but stops before a block that starts inside a tight list item.
-fn inlines(events: &mut Events) -> Vec<Inline> {
+/// The block that starts with this event. The metadata at the start of a file is not part of the letter.
+fn block<'a, I: Iterator<Item = Event<'a>>>(
+    start: Event,
+    events: &mut Peekable<I>,
+) -> Option<Block> {
+    Some(match start {
+        Event::Start(Tag::Heading { level, .. }) => {
+            Block::Heading(level as u8, inlines(None, events))
+        }
+        Event::Start(Tag::BlockQuote(_)) => Block::Quote(blocks(events)),
+        Event::Start(Tag::List(start)) => Block::List {
+            start,
+            items: items(events),
+        },
+        Event::Start(Tag::MetadataBlock(_)) => {
+            inlines(None, events);
+            return None;
+        }
+        _ => Block::Paragraph(inlines(None, events)),
+    })
+}
+
+fn items<'a, I: Iterator<Item = Event<'a>>>(events: &mut Peekable<I>) -> Vec<Vec<Block>> {
     let mut out = Vec::new();
-    while let Some(event) = events.peek() {
-        match event {
-            // `blocks` has to see the end of the list item.
-            Event::End(TagEnd::Item) => break,
-            Event::End(_) => {
-                events.next();
-                break;
-            }
-            Event::Start(
-                Tag::List(_) | Tag::Paragraph | Tag::BlockQuote(_) | Tag::Heading { .. },
-            ) => break,
-            _ => {}
-        }
-        match events.next().unwrap() {
-            Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                push_text(&mut out, &text)
-            }
-            Event::SoftBreak => push_text(&mut out, " "),
-            Event::HardBreak => out.push(Inline::Break),
-            Event::Start(Tag::Strong) => out.push(Inline::Strong(inlines(events))),
-            Event::Start(Tag::Emphasis) => out.push(Inline::Emphasis(inlines(events))),
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                out.push(Inline::Link(dest_url.to_string(), inlines(events)))
-            }
-            Event::Start(Tag::Image {
-                dest_url, title, ..
-            }) => {
-                let alt = plain_inlines(&inlines(events));
-                let (width, centered) = look(&title);
-                out.push(Inline::Image {
-                    file: dest_url.to_string(),
-                    alt,
-                    width,
-                    centered,
-                });
-            }
-            Event::Start(_) => out.extend(inlines(events)),
-            _ => {}
-        }
+    while let Some(Event::Start(Tag::Item)) = events.next() {
+        out.push(blocks(events));
     }
     out
 }
 
-fn push_text(out: &mut Vec<Inline>, text: &str) {
-    match out.last_mut() {
-        Some(Inline::Text(last)) => last.push_str(text),
-        _ => out.push(Inline::Text(text.to_string())),
+/// Reads inline content that starts with `first`. Consumes the end tag of its parent, but not the end of a list item or the
+/// start of a block in it, because `blocks` has to see them.
+fn inlines<'a, I: Iterator<Item = Event<'a>>>(
+    first: Option<Event<'a>>,
+    events: &mut Peekable<I>,
+) -> Vec<Inline> {
+    let mut out = Vec::new();
+    let next = |events: &mut Peekable<I>| {
+        events.next_if(|event| !starts_block(event) && *event != Event::End(TagEnd::Item))
+    };
+    let mut event = first.or_else(|| next(events));
+    while let Some(now) = event {
+        if let Event::End(_) = now {
+            break;
+        }
+        for inline in inline(now, events) {
+            push(&mut out, inline);
+        }
+        event = next(events);
+    }
+    out
+}
+
+fn inline<'a, I: Iterator<Item = Event<'a>>>(
+    event: Event<'a>,
+    events: &mut Peekable<I>,
+) -> Vec<Inline> {
+    vec![match event {
+        Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
+            Inline::Text(text.to_string())
+        }
+        Event::SoftBreak => Inline::Text(" ".into()),
+        Event::HardBreak => Inline::Break,
+        Event::Start(tag) => return tagged(tag, inlines(None, events)),
+        _ => return vec![],
+    }]
+}
+
+fn tagged(tag: Tag, inner: Vec<Inline>) -> Vec<Inline> {
+    vec![match tag {
+        Tag::Strong => Inline::Strong(inner),
+        Tag::Emphasis => Inline::Emphasis(inner),
+        Tag::Link { dest_url, .. } => Inline::Link(dest_url.to_string(), inner),
+        Tag::Image {
+            dest_url, title, ..
+        } => {
+            let (width, centered) = look(&title);
+            Inline::Image {
+                file: dest_url.to_string(),
+                alt: plain_inlines(&inner),
+                width,
+                centered,
+            }
+        }
+        _ => return inner,
+    }]
+}
+
+fn push(out: &mut Vec<Inline>, inline: Inline) {
+    match (out.last_mut(), inline) {
+        (Some(Inline::Text(last)), Inline::Text(text)) => last.push_str(&text),
+        (_, inline) => out.push(inline),
     }
 }
 

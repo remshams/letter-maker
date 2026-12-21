@@ -1,5 +1,5 @@
 //! Compares the finished letter with the original and looks for things that go wrong unnoticed.
-use crate::{config::Theme, docx::words, pdf::FONTS};
+use crate::{config::Theme, pdf::FONTS, text::words};
 
 /// The places where the words differ, with a few words around them. Empty when nothing changed.
 pub fn changes(original: &str, now: &str) -> Vec<String> {
@@ -49,13 +49,14 @@ pub fn unreadable(theme: &Theme) -> Vec<String> {
         ("heading", &colors.heading, 3.0),
     ]
     .into_iter()
-    .filter(|(_, color, least)| contrast(color, &colors.paper) < *least)
-    .map(|(name, color, least)| {
-        format!(
-            "the {name} color {color} is hard to read on {}: contrast {:.1}, needs {least}",
-            colors.paper,
-            contrast(color, &colors.paper)
-        )
+    .filter_map(|(name, color, least)| {
+        let contrast = contrast(color, &colors.paper);
+        (contrast < least).then(|| {
+            format!(
+                "the {name} color {color} is hard to read on {}: contrast {contrast:.1}, needs {least}",
+                colors.paper
+            )
+        })
     })
     .collect()
 }

@@ -355,11 +355,9 @@ impl Reader<'_> {
         if !markdown.trim().is_empty() {
             match (level, list) {
                 (Some(level), _) => {
-                    self.markdown.push(format!(
-                        "\n\n{} {}",
-                        "#".repeat(level),
-                        markdown_plain(pieces).replace("\\\n", " ").trim()
-                    ));
+                    let title = markdown_plain(pieces).replace("\\\n", " ");
+                    self.markdown
+                        .push(format!("\n\n{}", text::heading(level, title.trim())));
                     self.in_list = false;
                 }
                 (None, Some((id, depth))) => {
@@ -616,25 +614,69 @@ fn markdown(pieces: &[Piece]) -> String {
 mod tests {
     use std::io::Write;
 
+    use proptest::prelude::*;
+
     use super::*;
 
-    fn document(body: &str) -> Docx {
+    const NAMES: &str =
+        r#"xmlns:w="w" xmlns:r="r" xmlns:wp="wp" xmlns:a="a" xmlns:v="v" xmlns:mc="mc""#;
+
+    /// A Word file with these parts. `body` goes into word/document.xml.
+    fn file(body: &str, parts: &[(&str, &str)]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let body = format!("<w:body>{body}</w:body>");
+        for (name, content) in [("word/document.xml", body.as_str())].iter().chain(parts) {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            if name.contains("media") {
+                write!(zip, "{content}").unwrap();
+            } else {
+                write!(zip, "<w:root {NAMES}>{content}</w:root>").unwrap();
+            }
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn document_with(body: &str, parts: &[(&str, &str)]) -> Docx {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.docx");
-        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
-        zip.start_file(
-            "word/document.xml",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        write!(
-            zip,
-            "<w:document xmlns:w=\"w\"><w:body>{body}</w:body></w:document>"
-        )
-        .unwrap();
-        zip.finish().unwrap();
+        std::fs::write(&path, file(body, parts)).unwrap();
         read(&path, &["cookies.jpg".into()]).unwrap()
     }
+
+    fn document(body: &str) -> Docx {
+        document_with(body, &[])
+    }
+
+    fn paragraph(text: &str) -> String {
+        format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+    }
+
+    /// A paragraph with these properties
+    fn with(properties: &str, content: &str) -> String {
+        format!("<w:p><w:pPr>{properties}</w:pPr>{content}</w:p>")
+    }
+
+    fn run(properties: &str, text: &str) -> String {
+        format!("<w:r><w:rPr>{properties}</w:rPr><w:t>{text}</w:t></w:r>")
+    }
+
+    /// A picture that is `width` email pixels wide in Word
+    fn drawing(id: &str, width: f64) -> String {
+        format!(
+            r#"<w:r><w:drawing><wp:inline><wp:extent cx="{}"/><a:blip r:embed="{id}"/></wp:inline></w:drawing></w:r>"#,
+            width * 9525.0
+        )
+    }
+
+    const PICTURES: [(&str, &str); 3] = [
+        (
+            "word/_rels/document.xml.rels",
+            r#"<a Id="p1" Target="media/one.png"/><a Id="p2" Target="/word/media/two.png"/><a Id="p3" Target="media/gone.png"/><a Id="web" Target="https://a.de"/>"#,
+        ),
+        ("word/media/one.png", "1"),
+        ("word/media/two.png", "2"),
+    ];
 
     #[test]
     fn keeps_spaces_outside_of_bold() {
@@ -672,5 +714,243 @@ mod tests {
             "<w:p><w:del><w:r><w:delText>alt</w:delText></w:r></w:del><w:ins><w:r><w:t>neu</w:t></w:r></w:ins></w:p>",
         );
         assert_eq!(read.plain, "neu");
+    }
+
+    #[test]
+    fn reads_formatting_and_links() {
+        let read = document_with(
+            &format!(
+                "<w:p>{}{}{}{}<w:hyperlink r:id=\"web\">{}</w:hyperlink></w:p>",
+                run("<w:b/><w:i/>", "both"),
+                run("<w:b w:val=\"0\"/>", " none "),
+                run("<w:i/>", "italic"),
+                run("<w:vanish/>", "hidden"),
+                run("<w:b/>", " site")
+            ),
+            &PICTURES,
+        );
+        assert_eq!(
+            read.markdown,
+            "***both*** none *italic* [**site**](<https://a.de>)\n"
+        );
+        assert_eq!(read.plain, "both none italic site");
+        assert!(read.warnings.is_empty());
+    }
+
+    #[test]
+    fn joins_runs_with_the_same_look() {
+        let read = document(&format!(
+            "<w:p>{}{}</w:p>",
+            run("<w:b/>", "to"),
+            run("<w:b/>", "gether")
+        ));
+        assert_eq!(read.markdown, "**together**\n");
+    }
+
+    #[test]
+    fn reads_special_characters() {
+        let read = document(
+            r#"<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:noBreakHyphen/><w:t>c</w:t><w:br w:type="page"/><w:br w:type="textWrapping"/><w:t>1. d</w:t><w:cr/></w:r></w:p>"#,
+        );
+        assert_eq!(read.markdown, "a b\u{2011}c\\\n1\\. d\n");
+    }
+
+    #[test]
+    fn leaves_out_what_is_not_text() {
+        let read = document(
+            "<w:p><w:r><w:instrText><w:t>x</w:t></w:instrText><w:t>a</w:t></w:r><w:del><w:r><w:t>x</w:t></w:r></w:del><mc:Fallback><w:r><w:t>x</w:t></w:r></mc:Fallback></w:p><w:sectPr><w:p><w:r><w:t>x</w:t></w:r></w:p></w:sectPr>",
+        );
+        assert_eq!(read.plain, "a");
+    }
+
+    #[test]
+    fn reads_headings_with_translated_styles() {
+        let styles = r#"<w:style w:styleId="berschrift5"><w:name w:val="heading 5"/></w:style><w:style w:styleId="Titel"><w:name w:val="Title"/></w:style><w:other w:styleId="Text"><w:name w:val="heading 1"/></w:other>"#;
+        let body = [
+            with(
+                r#"<w:pStyle w:val="Titel"/>"#,
+                "<w:r><w:t>one</w:t><w:br/><w:t>1. two</w:t></w:r>",
+            ),
+            with(
+                r#"<w:pStyle w:val="berschrift5"/>"#,
+                &run("<w:b/>", "three"),
+            ),
+            with(r#"<w:pStyle w:val="Text"/>"#, &run("", "four")),
+        ];
+        let read = document_with(&body.concat(), &[("word/styles.xml", styles)]);
+        assert_eq!(read.markdown, "# one 1\\. two\n\n### three\n\nfour\n");
+    }
+
+    #[test]
+    fn reads_lists() {
+        let numbering = r#"
+            <w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+            <w:abstractNum w:abstractNumId="8"><w:lvl w:ilvl="0"><w:numFmt w:val="none"/></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num>"#;
+        let item = |list: &str, depth: &str, text: &str| {
+            with(
+                &format!(r#"<w:numPr>{depth}<w:numId w:val="{list}"/></w:numPr>"#),
+                &run("", text),
+            )
+        };
+        let deeper = r#"<w:ilvl w:val="1"/>"#;
+        let body = [
+            item("1", "", "a"),
+            item("1", deeper, "b"),
+            item("0", "", "c"),
+            item("2", "", "d"),
+            item("9", "", "e"),
+        ];
+        let read = document_with(&body.concat(), &[("word/numbering.xml", numbering)]);
+        assert_eq!(read.markdown, "1. a\n   -  b\n\nc\n\n-  d\n-  e\n");
+    }
+
+    #[test]
+    fn reads_lists_that_come_from_a_style() {
+        let item = |style: &str| with(&format!(r#"<w:pStyle w:val="{style}"/>"#), &run("", "x"));
+        let read = document(&[item("List Bullet 2"), item("List Number")].concat());
+        assert_eq!(read.markdown, "-  x\n1. x\n");
+    }
+
+    #[test]
+    fn reads_tables_and_boxes_once() {
+        let inner = format!(
+            "<w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>",
+            paragraph("b")
+        );
+        let table = format!(
+            "<w:tbl><w:tr><w:tc>{}{inner}</w:tc></w:tr></w:tbl>",
+            paragraph("a")
+        );
+        let more = format!(
+            "<w:sdt><w:sdtContent>{}</w:sdtContent></w:sdt><w:p><w:r><w:t>d</w:t><w:pict><w:txbxContent>{}</w:txbxContent></w:pict></w:r></w:p>",
+            paragraph("c"),
+            paragraph("e")
+        );
+        let read = document(&(table + &more));
+        assert_eq!(read.plain, "a\n\nb\n\nc\n\nd\n\ne");
+        assert_eq!(read.warnings.len(), 2);
+    }
+
+    #[test]
+    fn warns_about_other_parts() {
+        let parts = [
+            ("word/footnotes.xml", "<w:t>note</w:t>"),
+            ("word/header1.xml", "<w:t> </w:t><w:x>y</w:x>"),
+        ];
+        let read = document_with(&paragraph("a"), &parts);
+        assert_eq!(
+            read.warnings,
+            ["the document has footnotes, which was not imported"]
+        );
+    }
+
+    #[test]
+    fn reads_pictures_with_their_size() {
+        let body = [
+            with(r#"<w:jc w:val="center"/>"#, &drawing("p1", 200.0)),
+            with(r#"<w:jc w:val="left"/>"#, &drawing("p2", 535.0)),
+            format!("<w:p>{}</w:p>", drawing("p1", 536.0)),
+            with(
+                r#"<w:jc w:val="center"/>"#,
+                &(run("", "text ") + &drawing("p1", 0.0)),
+            ),
+            format!("<w:p>{}</w:p>", drawing("unknown", 10.0)),
+        ];
+        let read = document_with(&body.concat(), &PICTURES);
+        assert_eq!(
+            read.markdown,
+            "![](images/one.png \"200 centered\")\n\n![](images/two.png \"535\")\n\n![](images/one.png \"full\")\n\ntext ![](images/one.png)\n"
+        );
+        assert_eq!(
+            read.images,
+            [
+                ("one.png".to_string(), b"1".to_vec()),
+                ("two.png".to_string(), b"2".to_vec())
+            ]
+        );
+        assert!(read.warnings.is_empty());
+    }
+
+    #[test]
+    fn reads_pictures_without_a_size() {
+        let body = r#"<w:p><w:r><wp:anchor><wp:extent cx="952500"/><a:blip r:embed="p1"/><a:blip r:embed="p2"/></wp:anchor><v:imagedata r:id="p3"/></w:r></w:p>"#;
+        let read = document_with(body, &PICTURES);
+        assert_eq!(
+            read.markdown,
+            "![](images/one.png)![](images/two.png)![](images/gone.png)\n"
+        );
+        assert_eq!(
+            read.warnings,
+            ["the picture gone.png is not inside the Word file"]
+        );
+        let anchored = r#"<w:p><w:r><wp:anchor><wp:extent cx="952500"/><a:blip r:embed="p1"/></wp:anchor></w:r></w:p>"#;
+        assert_eq!(
+            document_with(anchored, &PICTURES).markdown,
+            "![](images/one.png \"100\")\n"
+        );
+    }
+
+    #[test]
+    fn keeps_a_note_beside_a_picture_as_text() {
+        let body = format!(
+            "<w:p>{}{}<w:r><w:br/><w:t>[Picture: cookies]</w:t></w:r></w:p>",
+            run("", "[Picture: cookies]"),
+            drawing("p1", 100.0)
+        );
+        let read = document_with(&body, &PICTURES);
+        assert_eq!(
+            read.markdown,
+            "\\[Picture: cookies\\]![](images/one.png \"100\")\n\n![](images/cookies.jpg \"medium centered\")\n"
+        );
+        assert_eq!(read.plain, "[Picture: cookies]");
+        let alone = format!(
+            "<w:p>{}{}</w:p>",
+            run("", "[Picture: cookies]"),
+            drawing("p1", 100.0)
+        );
+        assert_eq!(document_with(&alone, &PICTURES).plain, "[Picture: cookies]");
+    }
+
+    #[test]
+    fn a_note_ends_a_list() {
+        let item = with(r#"<w:pStyle w:val="List Bullet"/>"#, &run("", "x"));
+        let read = document(
+            &[&item, &paragraph("[Bild: cookies]"), &item]
+                .map(String::as_str)
+                .concat(),
+        );
+        assert_eq!(
+            read.markdown,
+            "-  x\n\n![](images/cookies.jpg \"medium centered\")\n\n-  x\n"
+        );
+    }
+
+    #[test]
+    fn says_when_a_file_is_not_from_word() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.docx");
+        std::fs::write(&path, "text").unwrap();
+        let error = read(&path, &[]).err().unwrap().to_string();
+        assert!(error.contains("is not a Word file"), "{error}");
+    }
+
+    proptest! {
+        #[test]
+        fn reading_changes_no_word(paragraphs in prop::collection::vec((
+            prop::sample::select(vec!["", "Title", "List Bullet", "List Number"]),
+            prop::collection::vec((
+                prop::sample::select(vec!["", "<w:b/>", "<w:i/>", "<w:b/><w:i/>"]),
+                "([ -%'-;=?-~äöüß„“–]|&amp;|&lt;|&gt;|</w:t><w:br/><w:t>){0,12}",
+            ), 0..5),
+        ), 0..5)) {
+            let body: String = paragraphs.iter().map(|(style, runs)| {
+                let runs: String = runs.iter().map(|(look, text)| run(look, text)).collect();
+                with(&format!(r#"<w:pStyle w:val="{style}"/>"#), &runs)
+            }).collect();
+            let read = document(&body);
+            let back = text::plain(&text::parse(&read.markdown), false);
+            prop_assert_eq!(words(&back), words(&read.plain), "{}", read.markdown);
+        }
     }
 }

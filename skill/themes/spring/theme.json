@@ -1,0 +1,23 @@
+{
+  "colors": {
+    "page": "#eef4e6",
+    "paper": "#fffdf6",
+    "text": "#3d4035",
+    "heading": "#b0476a"
+  },
+  "font": "serif",
+  "images": {
+    "top": {
+      "file": "top.svg",
+      "alt": "Blossoming branches with a blue tit above green hills"
+    },
+    "bottom": {
+      "file": "bottom.svg",
+      "alt": "A meadow with tulips and daisies"
+    },
+    "side": {
+      "file": "side.svg",
+      "alt": "Blossoming branches above a meadow with tulips"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "colors": {
+    "page": "#0f1830",
+    "paper": "#15213f",
+    "text": "#f6f0e2",
+    "heading": "#ecd49a"
+  },
+  "font": "serif",
+  "images": {
+    "top": {
+      "file": "top.svg",
+      "alt": "Fir twigs with baubles and straw stars above a snowy village"
+    },
+    "bottom": {
+      "file": "bottom.svg",
+      "alt": "A lantern in the snow between fir trees"
+    },
+    "side": {
+      "file": "side.svg",
+      "alt": "Fir twigs above a snowy village at night"
+    }
+  }
+}

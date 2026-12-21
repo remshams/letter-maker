@@ -21,7 +21,7 @@ You need the text file. Ask in one message for what is missing and suggest an an
 
 If the user pastes the text into the chat, save it unchanged as a `.txt` file first. A line like `# Title` becomes a heading, and a first line like `Subject: ...` or `Betreff: ...` becomes the email subject.
 
-**Picture notes.** In Word, `.txt` and `.md` files, a line of its own marks where a picture goes:
+**Picture notes.** In Word, `.txt` and `.md` files, a line of its own marks where a picture goes. Inside a sentence it stays normal text:
 
 - `[Picture: cookies.jpg]` or `[Bild: cookies.jpg]` is about two thirds as wide as the text and centered.
 - `[Picture: cookies.jpg, small]` sets the size: `small`, `medium`, `full`, or a width up to 536.

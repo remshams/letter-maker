@@ -254,9 +254,9 @@ fn warns_about_what_may_go_wrong() {
         .collect();
     for (warning, start) in warnings.iter().zip([
         "the text color #ffffff is hard to read",
+        "the picture note \"[Bild: sun]\" is inside other text",
         "the picture wood.png is only 30 pixels wide and will look blurred",
         "the picture wood.png is only 30 pixels wide",
-        "the picture note \"[Bild: sun]\" is inside other text",
         "the picture b.txt is not in the letter.",
         "the PDF fonts do not have these characters: \u{1f384}",
         "the PDF has 2 pages, but max_pages is 0.",
@@ -265,6 +265,31 @@ fn warns_about_what_may_go_wrong() {
         assert!(warning.starts_with(start), "{warning}");
     }
     assert_eq!(warnings.len(), 8, "{stdout}");
+}
+
+#[test]
+fn reads_files_that_windows_programs_saved() {
+    let letter = Letter::new(TEXT, json!({"outputs": ["html"]}));
+    for file in ["letter.json", "content.md", "theme/theme.json"] {
+        letter.write(file, &format!("\u{feff}{}", letter.read(file)));
+    }
+    for file in ["~$a.docx", "._a.txt"] {
+        letter.write(&format!("input/{file}"), "x");
+    }
+    assert!(letter.build().starts_with("Words: the same"));
+}
+
+#[test]
+fn says_when_the_outputs_cannot_be_written() {
+    let letter = Letter::new(TEXT, json!({"outputs": ["html"]}));
+    letter.write("output", "a file");
+    let error = letter.error();
+    assert!(
+        error.starts_with(
+            "ERROR: cannot write to job/output. Close the files in it and build again: "
+        ),
+        "{error}"
+    );
 }
 
 #[test]
@@ -286,7 +311,7 @@ fn says_which_file_to_correct() {
     fs::rename(letter.path("input/a.old"), letter.path("input/a.txt")).unwrap();
 
     fs::remove_file(letter.path("content.md")).unwrap();
-    check("cannot read content.md");
+    check("cannot read job/content.md");
     letter.write("content.md", &content);
 
     letter.set("theme/theme.json", json!({"images": {}}));

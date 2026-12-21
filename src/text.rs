@@ -48,26 +48,64 @@ fn parser(markdown: &str) -> Parser<'_> {
     Parser::new(markdown)
 }
 
-/// The name of each size and position, and the words for it
-const LOOK_WORDS: [(&str, &[&str]); 5] = [
-    ("small", &["small", "klein"]),
-    ("medium", &["medium", "mittel"]),
-    ("full", &["full", "large", "voll", "groß"]),
+/// The widest picture in email pixels, the width of the text
+pub const WIDEST: u32 = 536;
+
+/// A word for the size or the position of a picture
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Look {
+    Small,
+    Medium,
+    Full,
+    Pixels(NonZeroU32),
+    Centered,
+    Left,
+}
+
+/// The words for each size and position
+const LOOK_WORDS: [(Look, &[&str]); 5] = [
+    (Look::Small, &["small", "klein"]),
+    (Look::Medium, &["medium", "mittel"]),
+    (Look::Full, &["full", "large", "voll", "groß"]),
     (
-        "centered",
+        Look::Centered,
         &["centered", "centred", "center", "zentriert", "mitte"],
     ),
-    ("left", &["left", "links"]),
+    (Look::Left, &["left", "links"]),
 ];
 
-/// The English name of a size or position. A number stays as it is.
-fn look_word(word: &str) -> Option<String> {
+impl Look {
+    fn width(self) -> Option<Width> {
+        match self {
+            Look::Small => Some(Width::Share(0.35)),
+            Look::Medium => Some(Width::Share(2.0 / 3.0)),
+            Look::Full => Some(Width::Share(1.0)),
+            Look::Pixels(pixels) => Some(Width::Pixels(pixels.get())),
+            Look::Centered | Look::Left => None,
+        }
+    }
+
+    /// The English word, which picture titles use
+    fn name(self) -> String {
+        match self {
+            Look::Small => "small".into(),
+            Look::Medium => "medium".into(),
+            Look::Full => "full".into(),
+            Look::Pixels(pixels) => pixels.to_string(),
+            Look::Centered => "centered".into(),
+            Look::Left => "left".into(),
+        }
+    }
+}
+
+/// The size or position that a word means, in English or German, or a width in pixels
+fn look_word(word: &str) -> Option<Look> {
     let word = word.trim().to_lowercase();
     LOOK_WORDS
         .iter()
         .find(|(_, words)| words.contains(&word.as_str()))
-        .map(|(name, _)| name.to_string())
-        .or_else(|| Some(word.parse::<NonZeroU32>().ok()?.to_string()))
+        .map(|(look, _)| *look)
+        .or_else(|| Some(Look::Pixels(word.parse().ok()?)))
 }
 
 /// Width and position from a picture title. Any other title is only a title.
@@ -80,13 +118,8 @@ fn look(title: &str) -> (Option<Width>, bool) {
     else {
         return (None, false);
     };
-    let width = words.iter().find_map(|word| match word.as_str() {
-        "small" => Some(Width::Share(0.35)),
-        "medium" => Some(Width::Share(2.0 / 3.0)),
-        "full" => Some(Width::Share(1.0)),
-        word => word.parse().ok().map(Width::Pixels),
-    });
-    (width, words.iter().any(|word| word == "centered"))
+    let width = words.iter().find_map(|word| word.width());
+    (width, words.contains(&Look::Centered))
 }
 
 /// The file and the comma-separated words behind it, if the line is a picture note like `[Picture: cookies.jpg, small]`
@@ -224,14 +257,14 @@ pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) ->
     let (mut known, mut unknown) = (Vec::new(), Vec::new());
     for word in words {
         match look_word(word) {
-            Some(name) => known.push(name),
+            Some(look) => known.push(look),
             None => unknown.push(word),
         }
     }
     let title = note_look(&known);
     if !unknown.is_empty() {
         warnings.push(format!(
-            "the picture note \"{}\" has an unknown size or position: \"{}\". The picture is now \"{title}\". Allowed are small (klein), medium (mittel), full (groß), a width up to 536, centered (zentriert) and left (links). Correct it in content.md.",
+            "the picture note \"{}\" has an unknown size or position: \"{}\". The picture is now \"{title}\". Allowed are small (klein), medium (mittel), full (groß), a width up to {WIDEST}, centered (zentriert) and left (links). Correct it in content.md.",
             line.trim(),
             unknown.join(" ")
         ));
@@ -244,17 +277,14 @@ pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) ->
 }
 
 /// The picture title for the known words of a note
-fn note_look(words: &[String]) -> String {
-    let size = words
-        .iter()
-        .find(|word| !matches!(word.as_str(), "centered" | "left"))
-        .map_or("medium", |word| word);
-    let position = if words.iter().any(|word| word == "left") {
+fn note_look(words: &[Look]) -> String {
+    let size = words.iter().find(|word| word.width().is_some());
+    let position = if words.contains(&Look::Left) {
         ""
     } else {
         " centered"
     };
-    format!("{size}{position}")
+    format!("{}{position}", size.unwrap_or(&Look::Medium).name())
 }
 
 /// Replaces the picture notes in a Markdown file and corrects the paths of the supplied pictures.
@@ -818,11 +848,11 @@ mod tests {
             ("left links", "left"),
         ] {
             for word in words.split(' ') {
-                assert_eq!(look_word(word).as_deref(), Some(size));
+                assert_eq!(look_word(word).map(Look::name).as_deref(), Some(size));
             }
         }
         assert_eq!(look_word("0"), None);
-        assert_eq!(look_word("1").as_deref(), Some("1"));
+        assert_eq!(look_word("1").map(Look::name).as_deref(), Some("1"));
         assert_eq!(look("medium"), (Some(Width::Share(2.0 / 3.0)), false));
     }
 

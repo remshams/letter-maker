@@ -106,6 +106,43 @@ fn takes_the_pictures_out_of_a_word_file() {
 }
 
 #[test]
+fn keeps_files_that_are_already_in_the_job() {
+    let folder = tempfile::tempdir().unwrap();
+    let job = folder.path().join("job");
+    fs::create_dir_all(job.join("input")).unwrap();
+    fs::create_dir_all(job.join("images")).unwrap();
+    fs::write(job.join("input/a.txt"), "Hi").unwrap();
+    fs::write(job.join("images/b.jpg"), "b").unwrap();
+    let files = ["job/input/a.txt", "job/images/b.jpg"];
+    let (code, ..) = run(
+        folder.path(),
+        &["import", files[0], files[1], "--job", "job"],
+    );
+    assert_eq!(code, 0);
+    let read = |file: &str| fs::read_to_string(folder.path().join(file)).unwrap();
+    assert_eq!(files.map(read), ["Hi", "b"]);
+}
+
+#[test]
+fn stops_when_two_pictures_have_the_same_name() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("a.txt"), "Hi").unwrap();
+    fs::create_dir(folder.path().join("c")).unwrap();
+    for file in ["a.jpg", "b.jpg", "c/b.jpg"] {
+        fs::write(folder.path().join(file), file).unwrap();
+    }
+    let arguments = [
+        "import", "a.txt", "a.jpg", "b.jpg", "c/b.jpg", "--job", "job",
+    ];
+    let (code, _, stderr) = run(folder.path(), &arguments);
+    assert_eq!(code, 1);
+    assert_eq!(
+        stderr,
+        "ERROR: two pictures have the name b.jpg. Rename one of them, also in the text.\n"
+    );
+}
+
+#[test]
 fn says_what_is_missing() {
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("a.txt"), "Hi").unwrap();

@@ -51,9 +51,9 @@ pub fn run(file: &Path, pictures: &[std::path::PathBuf], job: &Path) -> Result<(
     println!("Wrote {}", job.join("letter.json").display());
     println!("Words: {}", docx::words(&source.plain).len());
     println!("Subject: {}", if letter.subject.is_empty() { "none found, set it in letter.json" } else { &letter.subject });
-    println!("Pictures in {}:", job.join("images").display());
     let mut names: Vec<_> = fs::read_dir(job.join("images"))?.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
     names.sort();
+    println!("Pictures in {}:{}", job.join("images").display(), if names.is_empty() { " none" } else { "" });
     names.iter().for_each(|name| println!("  {name}"));
     source.warnings.iter().for_each(|warning| println!("WARNING: {warning}"));
     println!("Next: put a theme into {} and run build.", job.join("theme").display());
@@ -81,16 +81,22 @@ pub fn read(file: &Path) -> Result<Source> {
         }
         "txt" | "text" => {
             let text = decode()?;
-            // An empty line starts a paragraph, a single line break stays a line break.
-            let paragraphs: Vec<String> = text
-                .split('\n')
-                .map(str::trim)
-                .collect::<Vec<_>>()
-                .split(|line| line.is_empty())
-                .filter(|lines| !lines.is_empty())
-                .map(|lines| text::escape(&lines.join("\n")).replace('\n', "\\\n"))
-                .collect();
-            Source { markdown: paragraphs.join("\n\n") + "\n", plain: text, subject: String::new(), images: vec![], warnings: vec![] }
+            // An empty line starts a paragraph, a single line break stays a line break. A paragraph like "# Title" is a heading.
+            let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
+            let (mut markdown, mut plain) = (Vec::new(), Vec::new());
+            for lines in lines.split(|line| line.is_empty()).filter(|lines| !lines.is_empty()) {
+                match (lines, lines[0].split_once(' ')) {
+                    ([_], Some((marks @ ("#" | "##" | "###"), title))) => {
+                        markdown.push(format!("{marks} {}", text::escape(title.trim())));
+                        plain.push(title.trim().to_string());
+                    }
+                    _ => {
+                        markdown.push(text::escape(&lines.join("\n")).replace('\n', "\\\n"));
+                        plain.push(lines.join("\n"));
+                    }
+                }
+            }
+            Source { markdown: markdown.join("\n\n") + "\n", plain: plain.join("\n\n"), subject: String::new(), images: vec![], warnings: vec![] }
         }
         "md" | "markdown" => {
             let markdown = decode()?;
@@ -137,5 +143,15 @@ mod tests {
         assert_eq!(source.subject, "Grüße");
         assert_eq!(source.markdown, "Liebe Alle,\n\n1\\. Advent\\\nIhr Team\n");
         assert_eq!(docx::words(&text::plain(&text::parse(&source.markdown), false)), docx::words(&source.plain));
+    }
+
+    #[test]
+    fn reads_a_heading_in_a_text_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("brief.txt");
+        fs::write(&file, "Betreff: Fest\n\n# Unser Fest\n\n#danke an alle\n").unwrap();
+        let source = read(&file).unwrap();
+        assert_eq!(source.markdown, "# Unser Fest\n\n\\#danke an alle\n");
+        assert_eq!(source.plain, "Unser Fest\n\n#danke an alle");
     }
 }

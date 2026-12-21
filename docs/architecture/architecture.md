@@ -70,9 +70,9 @@ flowchart TD
         check["check<br>src/build/check.rs<br>Word check, contrast, missing characters, email"]:::module
         email["email<br>src/build/email.rs<br>Draws the email, writes the draft"]:::module
         pdf["pdf<br>src/build/pdf.rs<br>Draws the PDF with Typst"]:::module
+        images["images<br>src/build/images.rs<br>Reads, crops and saves pictures"]:::module
+        fonts["fonts<br>src/build/fonts.rs<br>Fonts of the PDF and of drawings"]:::module
     end
-    images["images<br>src/images.rs<br>Reads, crops and saves pictures"]:::module
-    fonts["fonts<br>src/fonts.rs<br>Fonts of the PDF and of drawings"]:::module
     config["config<br>src/config.rs<br>letter.json and theme.json"]:::module
     text["text<br>src/text.rs<br>Markdown, blocks and picture notes"]:::module
     main --> import & build

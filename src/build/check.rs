@@ -1,7 +1,7 @@
 //! Compares the finished letter with the original and looks for things that go wrong unnoticed.
 use crate::{
+    build::fonts::FONTS,
     config::{Color, Theme},
-    fonts::FONTS,
     text::words,
 };
 

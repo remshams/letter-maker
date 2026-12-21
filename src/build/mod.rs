@@ -1,6 +1,8 @@
 //! Makes the outputs that letter.json asks for.
 mod check;
 mod email;
+mod fonts;
+mod images;
 mod pdf;
 
 use std::{
@@ -11,10 +13,11 @@ use std::{
 use anyhow::{Context, Result, bail};
 use image::DynamicImage;
 
+use images::Picture;
+
 use crate::{
     config,
     config::{Letter, Output, Slot, Theme},
-    images::{self, Picture},
     text::{self, Block},
 };
 

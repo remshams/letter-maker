@@ -5,9 +5,9 @@ use typst_layout::PagedDocument;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::{
+    build::fonts::FONTS,
+    build::images::Picture,
     config::{Font, Layout, Letter, Slot, Theme},
-    fonts::FONTS,
-    images::Picture,
     text::{self, Block, Inline, Width},
 };
 
@@ -269,7 +269,7 @@ mod tests {
 
     fn picture(name: &str, width: u32, height: u32) -> Picture {
         let image = image::DynamicImage::new_rgb8(width, height);
-        crate::images::encode(name, &image, width).unwrap()
+        crate::build::images::encode(name, &image, width).unwrap()
     }
 
     fn typst(markdown: &str, pictures: &[Picture]) -> String {

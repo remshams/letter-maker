@@ -6,20 +6,10 @@ use unicode_normalization::char::is_combining_mark;
 
 use crate::{
     config::{Font, Layout, Letter, Theme},
-    email::Picture,
+    fonts::FONTS,
+    images::Picture,
     text::{self, Block, Inline, Width},
 };
-
-pub static FONTS: [&[u8]; 8] = [
-    include_bytes!("../fonts/Gelasio-Regular.ttf"),
-    include_bytes!("../fonts/Gelasio-Bold.ttf"),
-    include_bytes!("../fonts/Gelasio-Italic.ttf"),
-    include_bytes!("../fonts/Gelasio-BoldItalic.ttf"),
-    include_bytes!("../fonts/Arimo-Regular.ttf"),
-    include_bytes!("../fonts/Arimo-Bold.ttf"),
-    include_bytes!("../fonts/Arimo-Italic.ttf"),
-    include_bytes!("../fonts/Arimo-BoldItalic.ttf"),
-];
 
 /// The text sizes to try until the letter fits, in points
 const SIZES: [f64; 7] = [12.5, 12.0, 11.5, 11.0, 10.5, 10.0, 9.5];
@@ -99,16 +89,16 @@ impl Typst<'_> {
                 Inline::Image {
                     file, alt, width, ..
                 } => (self.file)(file).map_or(String::new(), |i| {
-                    let Picture { name, image } = &self.pictures[i];
+                    let picture = &self.pictures[i];
                     // An email pixel is 0.75 points.
-                    let width = match width.unwrap_or(Width::Pixels(image.width)) {
+                    let width = match width.unwrap_or(Width::Pixels(picture.width)) {
                         Width::Pixels(width) => (width.min(536) as f64 * 0.75).min(self.column),
                         Width::Share(share) => self.column * share,
                     };
-                    let width = width.min(TALLEST * image.width as f64 / image.height as f64);
+                    let width = width.min(TALLEST * picture.width as f64 / picture.height as f64);
                     format!(
                         "#box(image({}, width: {width}pt, alt: {}));",
-                        string(name),
+                        string(&picture.name),
                         string(alt)
                     )
                 }),
@@ -158,8 +148,7 @@ fn source(
         })
     };
     let alt = |name: &str| string(theme.images.get(name).map_or("", |slot| &slot.alt));
-    let height =
-        |picture: &Picture| 210.0 * picture.image.height as f64 / picture.image.width as f64;
+    let height = |picture: &Picture| 210.0 * picture.height as f64 / picture.width as f64;
     let side = letter.layout == Layout::Side;
     let (left, right) = if side { (78, 20) } else { (26, 26) };
     let background = slot("side").map_or("none".into(), |picture| {
@@ -231,7 +220,7 @@ fn compile(source: String, pictures: &[Picture]) -> Result<(PagedDocument, usize
         .with_static_file_resolver(
             pictures
                 .iter()
-                .map(|picture| (picture.name.as_str(), picture.image.bytes.clone())),
+                .map(|picture| (picture.name.as_str(), picture.bytes.clone())),
         )
         .build();
     let document: PagedDocument = engine
@@ -279,11 +268,7 @@ mod tests {
 
     fn picture(name: &str, width: u32, height: u32) -> Picture {
         let image = image::DynamicImage::new_rgb8(width, height);
-        let image = crate::images::encode(&image, width).unwrap();
-        Picture {
-            name: name.into(),
-            image,
-        }
+        crate::images::encode(name, &image, width).unwrap()
     }
 
     fn typst(markdown: &str, pictures: &[Picture]) -> String {
@@ -330,15 +315,18 @@ mod tests {
 
     #[test]
     fn gives_pictures_their_width() {
-        let wide = [picture("p.png", 1000, 500)];
-        let tall = [picture("p.png", 100, 1000)];
+        let wide = [picture("p", 1000, 500)];
+        let tall = [picture("p", 100, 1000)];
         for (markdown, pictures, width) in [
             ("![](a.png \"100\")", &wide, "75pt"),
             ("![](a.png)", &wide, "300pt"),
             ("![](a.png \"small\")", &wide, "105pt"),
             ("![](a.png \"full\")", &tall, "70pt"),
         ] {
-            let expected = format!("#par[#box(image(\"p.png\", width: {width}, alt: \"\"));]\n\n");
+            let expected = format!(
+                "#par[#box(image(\"{}\", width: {width}, alt: \"\"));]\n\n",
+                pictures[0].name
+            );
             assert_eq!(typst(markdown, pictures), expected);
         }
         let centered = typst("![b](a.png \"100 centered\")", &wide);
@@ -374,7 +362,7 @@ mod tests {
 
     #[test]
     fn puts_pictures_above_and_below() {
-        let around = [picture("top.png", 210, 40), picture("bottom.png", 210, 50)];
+        let around = [picture("top", 210, 40), picture("bottom", 210, 50)];
         let source = page("top-bottom", &around);
         for expected in [
             "#let ink = rgb(\"#000004\")",
@@ -388,7 +376,7 @@ mod tests {
         ] {
             assert!(source.contains(expected), "{expected}\n{source}");
         }
-        let flat = [picture("top.png", 210, 5), picture("bottom.png", 210, 5)];
+        let flat = [picture("top", 210, 5), picture("bottom", 210, 5)];
         let source = page("top-bottom", &flat);
         assert!(source.contains("#v(0mm)") && source.contains("height: 1mm"));
         // The layout decides which pictures are used.
@@ -397,10 +385,7 @@ mod tests {
 
     #[test]
     fn puts_a_picture_beside_the_text() {
-        let source = page(
-            "side",
-            &[picture("side.png", 62, 297), picture("p.png", 900, 100)],
-        );
+        let source = page("side", &[picture("side", 62, 297), picture("p", 900, 100)]);
         for expected in [
             "margin: (left: 78mm, right: 20mm,",
             "background: place(top + left, image(\"side.png\", width: 62mm, height: 100%, fit: \"cover\", alt: \"beside\"))",

@@ -8,18 +8,20 @@ use image::{
 };
 use resvg::{tiny_skia, usvg};
 
-use crate::config::Slot;
+use crate::{config::Slot, fonts::FONTS};
 
-pub struct Encoded {
+/// A picture that is ready for an output
+pub struct Picture {
+    /// The name that the output uses, such as "top.jpg"
+    pub name: String,
     pub bytes: Vec<u8>,
-    pub extension: &'static str,
     pub width: u32,
     pub height: u32,
 }
 
-impl Encoded {
+impl Picture {
     pub fn mime(&self) -> &'static str {
-        if self.extension == "png" {
+        if self.name.ends_with(".png") {
             "image/png"
         } else {
             "image/jpeg"
@@ -92,7 +94,7 @@ fn drawing(path: &Path, width: u32) -> Result<DynamicImage> {
         ..Default::default()
     };
     let fonts = Arc::make_mut(&mut options.fontdb);
-    crate::pdf::FONTS
+    FONTS
         .iter()
         .for_each(|font| fonts.load_font_data(font.to_vec()));
     // Text with any other font would not be drawn.
@@ -144,7 +146,8 @@ pub fn flatten(image: &DynamicImage, color: &str) -> DynamicImage {
 }
 
 /// Saves as PNG where that is about as small, because it keeps plain colors exact. Everything else becomes a JPEG.
-pub fn encode(image: &DynamicImage, most: u32) -> Result<Encoded> {
+/// `name` has no ending yet, and `most` is the largest width.
+pub fn encode(name: &str, image: &DynamicImage, most: u32) -> Result<Picture> {
     let image = shrink(image, most);
     let clear = image.to_rgba8().pixels().any(|pixel| pixel[3] < 255);
     let png = png(&image, clear)?;
@@ -155,9 +158,9 @@ pub fn encode(image: &DynamicImage, most: u32) -> Result<Encoded> {
     } else {
         (jpeg, "jpg")
     };
-    Ok(Encoded {
+    Ok(Picture {
+        name: format!("{name}.{extension}"),
         bytes,
-        extension,
         width: image.width(),
         height: image.height(),
     })
@@ -249,11 +252,11 @@ mod tests {
 
     #[test]
     fn saves_in_the_smaller_format() {
-        let photo = encode(&noise(60, 40), 60).unwrap();
-        assert_eq!((photo.extension, photo.mime()), ("jpg", "image/jpeg"));
+        let photo = encode("a", &noise(60, 40), 60).unwrap();
+        assert_eq!((photo.name.as_str(), photo.mime()), ("a.jpg", "image/jpeg"));
         assert!(photo.bytes.starts_with(b"\xff\xd8"));
-        let plain = encode(&DynamicImage::new_rgb8(60, 40), 60).unwrap();
-        assert_eq!((plain.extension, plain.mime()), ("png", "image/png"));
+        let plain = encode("a", &DynamicImage::new_rgb8(60, 40), 60).unwrap();
+        assert_eq!((plain.name.as_str(), plain.mime()), ("a.png", "image/png"));
         assert!(plain.bytes.starts_with(b"\x89PNG"));
         let saved = image::load_from_memory(&plain.bytes).unwrap();
         assert!(!saved.color().has_alpha());
@@ -266,8 +269,8 @@ mod tests {
     fn keeps_clear_parts() {
         let mut image = noise(60, 40).to_rgba8();
         image.get_pixel_mut(3, 3)[3] = 254;
-        let saved = encode(&image.clone().into(), 60).unwrap();
-        assert_eq!(saved.extension, "png");
+        let saved = encode("a", &image.clone().into(), 60).unwrap();
+        assert_eq!(saved.name, "a.png");
         assert_eq!(
             image::load_from_memory(&saved.bytes).unwrap().to_rgba8(),
             image
@@ -277,7 +280,7 @@ mod tests {
     #[test]
     fn makes_pictures_smaller_but_not_larger() {
         for (most, size) in [(30, (30, 20)), (60, (60, 40)), (100, (60, 40))] {
-            let saved = encode(&noise(60, 40), most).unwrap();
+            let saved = encode("a", &noise(60, 40), most).unwrap();
             assert_eq!((saved.width, saved.height), size);
             let image = image::load_from_memory(&saved.bytes).unwrap();
             assert_eq!((image.width(), image.height()), size);
@@ -343,7 +346,7 @@ mod tests {
         assert!(error("a.heic", b"").contains("Convert it to JPEG first"));
         assert!(error("a.HEIF", b"").contains("Convert it to JPEG first"));
         assert!(error("a.jpg", b"text").contains("Use JPEG, PNG, WebP, GIF or SVG"));
-        let photo = encode(&noise(60, 40), 60).unwrap().bytes;
+        let photo = encode("a", &noise(60, 40), 60).unwrap().bytes;
         assert!(error("a.jpg", &photo[..300]).contains("cannot read the picture"));
         assert!(error("a.svg", b"text").contains("is not a valid SVG"));
 

@@ -1,5 +1,5 @@
 //! Compares the finished letter with the original and looks for things that go wrong unnoticed.
-use crate::{config::Theme, pdf::FONTS, text::words};
+use crate::{config::Theme, fonts::FONTS, text::words};
 
 /// The places where the words differ, with a few words around them. Empty when nothing changed.
 pub fn changes(original: &str, now: &str) -> Vec<String> {

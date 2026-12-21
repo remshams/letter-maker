@@ -10,8 +10,9 @@ use image::DynamicImage;
 use crate::{
     check, config,
     config::{Letter, Output, Theme},
-    email::{self, Picture},
-    images, import, pdf,
+    email,
+    images::{self, Picture},
+    import, pdf,
     text::{self, Block},
 };
 
@@ -196,11 +197,7 @@ impl Pictures {
 
     fn add(&mut self, name: &str, image: &DynamicImage, screen: u32, paper: u32) -> Result<()> {
         for (list, width) in [(&mut self.mail, screen), (&mut self.print, paper)] {
-            let image = images::encode(image, width)?;
-            list.push(Picture {
-                name: format!("{name}.{}", image.extension),
-                image,
-            });
+            list.push(images::encode(name, image, width)?);
         }
         Ok(())
     }
@@ -411,8 +408,8 @@ mod tests {
         for (layout, screen, paper) in [("top", 1280, 2480), ("side", 380, 1100)] {
             let (pictures, _) = pictures(layout, 3000);
             assert_eq!(pictures.mail[0].name, format!("{layout}.png"));
-            assert_eq!(pictures.mail[0].image.width, screen);
-            assert_eq!(pictures.print[0].image.width, paper);
+            assert_eq!(pictures.mail[0].width, screen);
+            assert_eq!(pictures.print[0].width, paper);
         }
     }
 

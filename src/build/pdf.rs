@@ -210,7 +210,7 @@ pub fn make(
             pictures,
         )
     };
-    let (document, pages, size) = fit(letter.max_pages, at_size)?;
+    let (document, pages, size) = fit(letter.max_pages.get(), at_size)?;
     let bytes = typst_pdf::pdf(&document, &Default::default())
         .map_err(|error| anyhow!("cannot write the PDF: {error:?}"))?;
     Ok(Pdf { bytes, pages, size })

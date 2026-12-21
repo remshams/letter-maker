@@ -261,7 +261,7 @@ fn pdf(
 fn pages(job: &Job, pictures: &Pictures, warnings: &mut Vec<String>) -> Result<Vec<u8>> {
     let find = |file: &str| pictures.find(file);
     let made = pdf::make(&job.letter, &job.theme, &job.blocks, &pictures.print, &find)?;
-    let most = job.letter.max_pages;
+    let most = job.letter.max_pages.get();
     if made.pages > most {
         warnings.push(format!("the PDF has {} pages, but max_pages is {most}. Use a smaller picture or allow more pages.", made.pages));
     }

@@ -233,8 +233,12 @@ fn stops_when_words_changed() {
 
 #[test]
 fn warns_about_what_may_go_wrong() {
-    let text = "See [Bild: sun] here \u{1f384}\n\nBye";
-    let letter = Letter::new(text, json!({"max_pages": 0}));
+    // Too long for one page, even in the smallest text
+    let text = format!(
+        "See [Bild: sun] here \u{1f384}\n\n{}\n\nBye",
+        "Many thanks. ".repeat(300)
+    );
+    let letter = Letter::new(&text, json!({}));
     letter.set(
         "theme/theme.json",
         json!({"colors": {"page": "#eeeeee", "paper": "#ffffff", "text": "#ffffff", "heading": "#000000"}}),
@@ -259,7 +263,7 @@ fn warns_about_what_may_go_wrong() {
         "the picture wood.png is only 30 pixels wide",
         "the picture b.txt is not in the letter.",
         "the PDF fonts do not have these characters: \u{1f384}",
-        "the PDF has 2 pages, but max_pages is 0.",
+        "the PDF has 3 pages, but max_pages is 1.",
         "the email has no subject.",
     ]) {
         assert!(warning.starts_with(start), "{warning}");
@@ -323,7 +327,9 @@ fn says_which_file_to_correct() {
         "theme/theme.json",
         json!({"colors": {"page": "red", "paper": "#ffffff", "text": "#000000", "heading": "#000000"}}),
     );
-    check("job/theme/theme.json is not valid: the color \"red\" has to look like \"#1a2b3c\"");
+    check(
+        "job/theme/theme.json is not valid: the color \"page\" is \"red\", but it has to look like \"#1a2b3c\"",
+    );
     letter.set("letter.json", json!({"language": "German"}));
     check(
         "job/letter.json is not valid: the language \"German\" has to be a code such as \"de\" or \"en-GB\"",

@@ -130,7 +130,7 @@ mod tests {
     }
 
     fn between(a: &str, b: &str) -> f64 {
-        let color = |text: &str| Color::try_from(text.to_string()).unwrap();
+        let color = |text: &str| text.parse::<Color>().unwrap();
         contrast(&color(a), &color(b))
     }
 

@@ -3,6 +3,7 @@ use std::{
     collections::HashSet,
     ffi::OsStr,
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
@@ -40,7 +41,7 @@ pub fn run(file: &Path, pictures: &[PathBuf], job: &Path) -> Result<()> {
         outputs: vec![Output::Email, Output::Pdf],
         layout: Layout::TopBottom,
         attach_pdf: false,
-        max_pages: 1,
+        max_pages: NonZeroUsize::MIN,
         allow_text_changes: false,
     };
     write(job, file, pictures, &source, &letter)?;

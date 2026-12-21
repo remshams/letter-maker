@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn fills_clear_parts_with_the_color() {
         let image = RgbaImage::from_fn(2, 1, |x, _| Rgba([200, 100, 50, 255 * x as u8]));
-        let image = flatten(&image.into(), &"#102030".to_string().try_into().unwrap()).to_rgba8();
+        let image = flatten(&image.into(), &"#102030".parse().unwrap()).to_rgba8();
         assert_eq!(image.dimensions(), (2, 1));
         assert_eq!(image.get_pixel(0, 0).0, [16, 32, 48, 255]);
         assert_eq!(image.get_pixel(1, 0).0, [200, 100, 50, 255]);

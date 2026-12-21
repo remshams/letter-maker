@@ -180,6 +180,19 @@ pub fn picture(file: &str, alt: &str, title: &str) -> String {
     format!("![{}]({file}{title})", escape(alt).replace('\n', " "))
 }
 
+/// A heading as Markdown. `title` is already escaped.
+pub fn heading(level: usize, title: &str) -> String {
+    // Markdown leaves out a "#" at the end of a heading.
+    let start = title.trim_end_matches('#');
+    let end = &title[start.len()..];
+    let escape = if !end.is_empty() && start.ends_with(' ') {
+        "\\"
+    } else {
+        ""
+    };
+    format!("{} {start}{escape}{end}", "#".repeat(level))
+}
+
 /// The Markdown for a line that is a picture note, and warnings. Without a size or position the picture is medium and centered.
 /// A picture that was not supplied keeps its name, so that `build` stops there.
 pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) -> Option<String> {
@@ -496,7 +509,10 @@ fn escape_line(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::docx::words;
 
     #[test]
     fn escaped_text_reads_back_unchanged() {
@@ -616,5 +632,194 @@ mod tests {
             ),
             "one\n\n![](<images/my cookies.jpg> \"medium centered\")\n\ntwo ![Our cat](<images/my cookies.jpg> \"380\") and ![](other.jpg)"
         );
+    }
+
+    fn text(text: &str) -> Inline {
+        Inline::Text(text.into())
+    }
+
+    #[test]
+    fn reads_every_kind_of_block() {
+        let blocks = parse(
+            "---\ntitle: x\n---\n\n## Title\n\none\ntwo\\\nthree\n\n> quoted\n\n***\n\n    code\n\n<div>\nhtml\n</div>\n\n3. first\n4. second",
+        );
+        assert_eq!(blocks[0], Block::Heading(2, vec![text("Title")]));
+        assert_eq!(
+            blocks[1],
+            Block::Paragraph(vec![text("one two"), Inline::Break, text("three")])
+        );
+        assert_eq!(
+            blocks[2],
+            Block::Quote(vec![Block::Paragraph(vec![text("quoted")])])
+        );
+        assert_eq!(blocks[3], Block::Rule);
+        assert_eq!(blocks[4], Block::Paragraph(vec![text("code\n")]));
+        assert_eq!(
+            blocks[5],
+            Block::Paragraph(vec![text("<div>\nhtml\n</div>\n")])
+        );
+        assert_eq!(
+            blocks[6],
+            Block::List {
+                start: Some(3),
+                items: vec![
+                    vec![Block::Paragraph(vec![text("first")])],
+                    vec![Block::Paragraph(vec![text("second")])],
+                ],
+            }
+        );
+        assert_eq!(blocks.len(), 7);
+    }
+
+    #[test]
+    fn reads_every_kind_of_inline() {
+        assert_eq!(
+            parse("a **b *c*** [d `e`](https://f.de) ![g *h*](i.jpg \"small\")"),
+            [Block::Paragraph(vec![
+                text("a "),
+                Inline::Strong(vec![text("b "), Inline::Emphasis(vec![text("c")])]),
+                text(" "),
+                Inline::Link("https://f.de".into(), vec![text("d e")]),
+                text(" "),
+                Inline::Image {
+                    file: "i.jpg".into(),
+                    alt: "g h".into(),
+                    width: Some(Width::Share(0.35)),
+                    centered: false,
+                },
+            ])]
+        );
+    }
+
+    #[test]
+    fn reads_formatted_text_in_a_list() {
+        let Block::List { items, .. } = &parse("- **a** b\n- c\n\n  d")[0] else {
+            panic!()
+        };
+        assert_eq!(
+            items[0],
+            [Block::Paragraph(vec![
+                Inline::Strong(vec![text("a")]),
+                text(" b")
+            ])]
+        );
+        assert_eq!(
+            items[1],
+            [
+                Block::Paragraph(vec![text("c")]),
+                Block::Paragraph(vec![text("d")])
+            ]
+        );
+    }
+
+    #[test]
+    fn writes_plain_text() {
+        let blocks = parse(
+            "# A\n\n> b\n\n***\n\n3. c\n4. d\n\n**[site](https://e.de)** and [https://f.de](https://f.de) and [g@h.de](mailto:g@h.de)",
+        );
+        assert_eq!(
+            plain(&blocks, true),
+            "A\n\nb\n\n3. c\n4. d\n\nsite and https://f.de and g@h.de (https://e.de)"
+        );
+        assert_eq!(
+            plain(&blocks, false),
+            "A\n\nb\n\nc\nd\n\nsite and https://f.de and g@h.de"
+        );
+    }
+
+    #[test]
+    fn finds_pictures_everywhere() {
+        let blocks = parse(
+            "# ![](a.jpg)\n\n> ![](b.jpg)\n\n- ![](c.jpg)\n\n***\n\n**![](d.jpg)** [![](e.jpg)](f)",
+        );
+        assert_eq!(
+            pictures(&blocks),
+            ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
+        );
+    }
+
+    #[test]
+    fn knows_a_centered_picture() {
+        let is = |markdown: &str| {
+            let Block::Paragraph(inlines) = &parse(markdown)[0] else {
+                panic!()
+            };
+            centered(inlines)
+        };
+        assert!(is("![](a.jpg \"centered\")"));
+        assert!(is("![](a.jpg \"centered\") ![](b.jpg)\\\n![](c.jpg)"));
+        assert!(!is("![](a.jpg)"));
+        assert!(!is("text ![](a.jpg \"centered\")"));
+        assert!(!is("**text** ![](a.jpg \"centered\")"));
+        assert!(!is("text"));
+    }
+
+    #[test]
+    fn knows_the_words_for_sizes() {
+        for (words, size) in [
+            ("small klein", "small"),
+            ("medium mittel", "medium"),
+            ("full large voll groß", "full"),
+            ("centered centred center zentriert mitte", "centered"),
+            ("left links", "left"),
+        ] {
+            for word in words.split(' ') {
+                assert_eq!(look_word(word).as_deref(), Some(size));
+            }
+        }
+        assert_eq!(look_word("0"), None);
+        assert_eq!(look_word("1").as_deref(), Some("1"));
+        assert_eq!(look("medium"), (Some(Width::Share(2.0 / 3.0)), false));
+    }
+
+    #[test]
+    fn keeps_the_line_break_in_a_picture_description() {
+        assert_eq!(
+            place_pictures("![one\ntwo `x`](a.jpg)", &["a.jpg".into()], &mut vec![]),
+            "![one two x](images/a.jpg)"
+        );
+        assert_eq!(
+            picture("a.jpg", "", "say \"x\""),
+            "![](a.jpg \"say \\\"x\\\"\")"
+        );
+    }
+
+    #[test]
+    fn keeps_a_hash_at_the_end_of_a_heading() {
+        for (title, markdown) in [
+            ("a #", "## a \\#"),
+            ("a ##", "## a \\##"),
+            ("a#", "## a#"),
+            ("#", "## \\#"),
+            ("a", "## a"),
+        ] {
+            assert_eq!(heading(2, &escape(title)), markdown);
+            assert_eq!(plain(&parse(markdown), false), title);
+        }
+    }
+
+    #[test]
+    fn escapes_only_what_markdown_would_read() {
+        assert_eq!(escape("a & b, &amp; &#38; &"), "a & b, \\&amp; \\&#38; &");
+        assert_eq!(escape(".5 and 1.5\n2) x"), ".5 and 1.5\n2\\) x");
+    }
+
+    proptest! {
+        #[test]
+        fn every_line_reads_back_unchanged(line in "[ -~äöüß„“–\t]{0,40}") {
+            let read = plain(&parse(&escape(line.trim())), false);
+            prop_assert_eq!(words(&read), words(&line));
+        }
+
+        #[test]
+        // Without "<", because a picture note inside raw HTML stays as text.
+        fn placing_pictures_changes_no_word(markdown in "([ -;=-\\[\\]-~äö\n]|\\[Bild: a\\]\n|!\\[x\\]\\(a.jpg\\)|\n\n){0,25}") {
+            let names = ["a.jpg".to_string()];
+            let without_notes: Vec<&str> = markdown.split('\n').map(|line| {
+                if is_note(line) { "\n" } else { line }
+            }).collect();
+            let placed = plain(&parse(&place_pictures(&markdown, &names, &mut vec![])), false);
+            prop_assert_eq!(words(&placed), words(&plain(&parse(&without_notes.join("\n")), false)));
+        }
     }
 }

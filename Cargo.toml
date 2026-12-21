@@ -31,6 +31,10 @@ tempfile = "3.27.0"
 [lints.clippy]
 all = { level = "deny", priority = -1 }
 
+# Full debug info doubles the time to link, which the mutation tests do for every change.
+[profile.dev]
+debug = "line-tables-only"
+
 # The tests make real PDFs, which takes 5 times as long when Typst is not optimized.
 [profile.dev.package."*"]
 opt-level = 1

@@ -95,6 +95,9 @@ fn drawing(path: &Path, width: u32) -> Result<DynamicImage> {
     crate::pdf::FONTS
         .iter()
         .for_each(|font| fonts.load_font_data(font.to_vec()));
+    // Text with any other font would not be drawn.
+    fonts.set_serif_family("Gelasio");
+    fonts.set_sans_serif_family("Arimo");
     let tree = usvg::Tree::from_data(&fs::read(path)?, &options)
         .with_context(|| format!("{} is not a valid SVG", path.display()))?;
     let scale = width as f32 / tree.size().width();
@@ -299,9 +302,27 @@ mod tests {
 
     #[test]
     fn draws_letters_with_the_fonts_of_the_program() {
-        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><text x="5" y="15">W</text></svg>"#;
-        let image = open_file("a.svg", svg).unwrap().to_rgba8();
-        assert!(image.pixels().any(|pixel| pixel[3] > 200));
+        for font in [
+            "",
+            "font-family='Georgia, serif'",
+            "font-family='sans-serif'",
+        ] {
+            let svg = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><text x='5' y='15' {font}>W</text></svg>"
+            );
+            let image = open_file("a.svg", svg.as_bytes()).unwrap().to_rgba8();
+            assert!(image.pixels().any(|pixel| pixel[3] > 200), "{font}");
+        }
+    }
+
+    #[test]
+    fn draws_the_pictures_of_an_svg() {
+        let folder = tempfile::tempdir().unwrap();
+        noise(8, 8).save(folder.path().join("b.png")).unwrap();
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><image href='b.png' width='8' height='8'/></svg>";
+        fs::write(folder.path().join("a.svg"), svg).unwrap();
+        let image = open(&folder.path().join("a.svg"), 8).unwrap().to_rgba8();
+        assert_eq!(image.get_pixel(4, 4)[3], 255);
     }
 
     #[test]

@@ -53,8 +53,10 @@ pub fn unreadable(theme: &Theme) -> Vec<String> {
         let contrast = contrast(color, &colors.paper);
         (contrast < least).then(|| {
             format!(
-                "the {name} color {color} is hard to read on {}: contrast {contrast:.1}, needs {least}",
-                colors.paper
+                "the {name} color {color} is hard to read on {}: contrast {}, needs {least}",
+                colors.paper,
+                // Rounded down, so that it never looks like enough
+                (contrast * 100.0).floor() / 100.0
             )
         })
     })
@@ -169,8 +171,8 @@ mod tests {
         assert_eq!(
             unreadable(&theme("#777777", "#959595")),
             [
-                "the text color #777777 is hard to read on #ffffff: contrast 4.5, needs 4.5",
-                "the heading color #959595 is hard to read on #ffffff: contrast 3.0, needs 3"
+                "the text color #777777 is hard to read on #ffffff: contrast 4.48, needs 4.5",
+                "the heading color #959595 is hard to read on #ffffff: contrast 2.99, needs 3"
             ]
         );
         assert!((contrast("#0a0b0c", "#ffffff") - 19.6).abs() < 0.1);

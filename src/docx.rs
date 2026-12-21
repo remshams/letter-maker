@@ -138,12 +138,10 @@ pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
 /// A warning for each part of the document that is not imported
 fn other_parts(archive: &mut Archive) -> Vec<String> {
     let mut has_text = |name: &str| {
-        xml(archive, name).is_some_and(|text| {
-            Document::parse(&text).is_ok_and(|tree| {
-                tree.descendants()
-                    .filter(|node| node.has_tag_name_local("t"))
-                    .any(|node| !node.text().unwrap_or("").trim().is_empty())
-            })
+        parsed(archive, name, |tree| {
+            tree.descendants()
+                .filter(|node| node.has_tag_name_local("t"))
+                .any(|node| !node.text().unwrap_or("").trim().is_empty())
         })
     };
     [
@@ -184,78 +182,62 @@ fn file_name(target: &str) -> String {
     target.rsplit('/').next().unwrap_or(target).to_string()
 }
 
+/// What `read` finds in a part. Nothing when the part is missing or broken.
+fn parsed<T: Default>(archive: &mut Archive, name: &str, read: impl Fn(&Document) -> T) -> T {
+    xml(archive, name)
+        .and_then(|text| Document::parse(&text).ok().map(|tree| read(&tree)))
+        .unwrap_or_default()
+}
+
 fn relations(archive: &mut Archive) -> HashMap<String, String> {
-    let Some(text) = xml(archive, "word/_rels/document.xml.rels") else {
-        return HashMap::new();
-    };
-    let Ok(tree) = Document::parse(&text) else {
-        return HashMap::new();
-    };
-    tree.descendants()
-        .filter_map(|node| {
-            Some((
-                attr(node, "Id")?.to_string(),
-                attr(node, "Target")?.to_string(),
-            ))
-        })
-        .collect()
+    parsed(archive, "word/_rels/document.xml.rels", |tree| {
+        tree.descendants()
+            .filter_map(|node| {
+                Some((
+                    attr(node, "Id")?.to_string(),
+                    attr(node, "Target")?.to_string(),
+                ))
+            })
+            .collect()
+    })
 }
 
 fn styles(archive: &mut Archive) -> HashMap<String, String> {
-    let Some(text) = xml(archive, "word/styles.xml") else {
-        return HashMap::new();
-    };
-    let Ok(tree) = Document::parse(&text) else {
-        return HashMap::new();
-    };
-    tree.descendants()
-        .filter(|node| node.has_tag_name_local("style"))
-        .filter_map(|node| {
-            Some((
-                attr(node, "styleId")?.to_string(),
-                attr(child(node, "name")?, "val")?.to_lowercase(),
-            ))
-        })
-        .collect()
+    parsed(archive, "word/styles.xml", |tree| {
+        tree.descendants()
+            .filter(|node| node.has_tag_name_local("style"))
+            .filter_map(|node| {
+                Some((
+                    attr(node, "styleId")?.to_string(),
+                    attr(child(node, "name")?, "val")?.to_lowercase(),
+                ))
+            })
+            .collect()
+    })
 }
 
 /// Says for each list and level if it has bullets instead of numbers.
 fn bullets(archive: &mut Archive) -> HashMap<(String, String), bool> {
-    let mut out = HashMap::new();
-    let Some(text) = xml(archive, "word/numbering.xml") else {
-        return out;
-    };
-    let Ok(tree) = Document::parse(&text) else {
-        return out;
-    };
-    for list in tree
-        .descendants()
-        .filter(|node| node.has_tag_name_local("num"))
-    {
-        let Some(kind) = child(list, "abstractNumId").and_then(|node| attr(node, "val")) else {
-            continue;
-        };
-        let Some(definition) = tree.descendants().find(|node| {
-            node.has_tag_name_local("abstractNum") && attr(*node, "abstractNumId") == Some(kind)
-        }) else {
-            continue;
-        };
-        for level in definition
-            .children()
-            .filter(|node| node.has_tag_name_local("lvl"))
-        {
-            let format = child(level, "numFmt")
-                .and_then(|node| attr(node, "val"))
-                .unwrap_or("bullet");
-            if let (Some(id), Some(depth)) = (attr(list, "numId"), attr(level, "ilvl")) {
-                out.insert(
-                    (id.to_string(), depth.to_string()),
-                    matches!(format, "bullet" | "none"),
-                );
+    parsed(archive, "word/numbering.xml", |tree| {
+        let mut out = HashMap::new();
+        for list in tree.descendants() {
+            let kind = value(Some(list), "abstractNumId");
+            let (Some(id), Some(kind)) = (attr(list, "numId"), kind) else {
+                continue;
+            };
+            let definition = tree.descendants().find(|node| {
+                node.has_tag_name_local("abstractNum") && attr(*node, "abstractNumId") == Some(kind)
+            });
+            for level in definition.iter().flat_map(|node| node.children()) {
+                if let Some(depth) = attr(level, "ilvl") {
+                    let bullet =
+                        matches!(value(Some(level), "numFmt"), None | Some("bullet" | "none"));
+                    out.insert((id.to_string(), depth.to_string()), bullet);
+                }
             }
         }
-    }
-    out
+        out
+    })
 }
 
 impl<'i> Reader<'_> {
@@ -299,8 +281,10 @@ impl<'i> Reader<'_> {
 
     fn style(&self, properties: Option<Node>) -> String {
         let id = value(properties, "pStyle").unwrap_or("");
-        let name = self.styles.get(id).cloned();
-        name.unwrap_or_else(|| id.to_lowercase())
+        self.styles
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.to_lowercase())
     }
 
     /// The list that a paragraph belongs to, from its own numbering or its style
@@ -333,7 +317,7 @@ impl<'i> Reader<'_> {
         let mut markdown = markdown(pieces);
         // Some formatting cannot be written in Markdown, for example bold that ends in the middle of a word after a dot.
         let read_back = text::plain(&text::parse(&markdown), false);
-        if words(&read_back) != words(&plain) {
+        if text::words(&read_back) != text::words(&plain) {
             markdown = markdown_plain(pieces);
             self.warnings.push(format!(
                 "bold and italics were left out in \"{}\"",
@@ -576,14 +560,6 @@ fn push(pieces: &mut Vec<Piece>, text: &str, look: &Look) {
     }
 }
 
-pub fn words(text: &str) -> Vec<String> {
-    text.split_whitespace().map(String::from).collect()
-}
-
-fn escaped(text: &str) -> String {
-    text::escape(text).replace('\n', "\\\n")
-}
-
 fn image(name: &str, title: &str) -> String {
     text::picture(&format!("images/{name}"), "", title)
 }
@@ -595,12 +571,12 @@ fn markdown_plain(pieces: &[Piece]) -> String {
         match piece {
             Piece::Text(part, _) => text += part,
             Piece::Image(name, title) => {
-                out += &escaped(&std::mem::take(&mut text));
+                out += &text::escape_lines(&std::mem::take(&mut text));
                 out += &image(name, title);
             }
         }
     }
-    out + &escaped(text.trim())
+    out + &text::escape_lines(text.trim())
 }
 
 fn markdown(pieces: &[Piece]) -> String {
@@ -630,9 +606,9 @@ fn formatted(text: &str, look: &Look, starts_line: bool) -> String {
     let marks = "*".repeat(2 * usize::from(look.bold) + usize::from(look.italic));
     // Only the start of a line needs the escape for lists and headings.
     let safe = if starts_line || before.contains('\n') {
-        escaped(inner)
+        text::escape_lines(inner)
     } else {
-        escaped(&format!("x{inner}"))[1..].to_string()
+        text::escape_lines(&format!("x{inner}"))[1..].to_string()
     };
     let part = format!("{marks}{safe}{marks}");
     let part = match &look.link {
@@ -1002,7 +978,7 @@ mod tests {
             }).collect();
             let read = document(&body);
             let back = text::plain(&text::parse(&read.markdown), false);
-            prop_assert_eq!(words(&back), words(&read.plain), "{}", read.markdown);
+            prop_assert_eq!(text::words(&back), text::words(&read.plain), "{}", read.markdown);
         }
     }
 }

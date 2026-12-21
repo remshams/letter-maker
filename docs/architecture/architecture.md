@@ -70,7 +70,7 @@ flowchart TD
     build --> import & check & email & pdf & images & config & text
     import --> docx & config & text
     docx --> text
-    check --> config & docx & pdf
+    check --> config & pdf & text
     email --> config & images & text
     pdf --> config & email & text
     images --> config & pdf
@@ -150,8 +150,9 @@ word.
 
 Unit tests sit next to the code. Rules that must hold for every text, such as "building
 an import changes no word", are property tests with `proptest`. The end-to-end tests in
-[`tests/`](../../tests) run the program as a user would. The `pre-push` hook checks the last commit of each
-pushed branch ([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
+[`tests/`](../../tests) run the program as a user would. The `pre-push` hook checks the
+last commit of each pushed branch
+([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
 [`scripts/check.sh`](../../scripts/check.sh) runs rustfmt, clippy, cargo-machete, the
 tests with coverage, and the CRAP scores.
 [`scripts/check-commit.sh`](../../scripts/check-commit.sh) runs the same on a copy and

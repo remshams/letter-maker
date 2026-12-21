@@ -170,6 +170,18 @@ mod tests {
         assert!((contrast("#0a0b0c", "#ffffff") - 19.6).abs() < 0.1);
     }
 
+    #[test]
+    fn warns_about_a_missing_subject_and_a_big_email() {
+        assert!(email("Hi", 5_000_000).is_empty());
+        assert_eq!(
+            email(" ", 6_999_999),
+            [
+                "the email has no subject. Set it in letter.json.",
+                "the email has 6 MB. Some mail servers reject big mails."
+            ]
+        );
+    }
+
     proptest! {
         #[test]
         fn notices_every_change(a in "([a-c] ){0,8}", b in "([a-c] ){0,8}") {

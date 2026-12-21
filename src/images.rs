@@ -47,7 +47,12 @@ pub fn open(path: &Path, width: u32) -> Result<DynamicImage> {
             "{} is an iPhone picture in HEIC format. Convert it to JPEG first. On a Mac: sips -s format jpeg in.heic --out out.jpg",
             path.display()
         ),
-        _ => photo(path),
+        _ => photo(path).with_context(|| {
+            format!(
+                "cannot read the picture {}. Use JPEG, PNG, WebP, GIF or SVG",
+                path.display()
+            )
+        }),
     }
 }
 
@@ -68,19 +73,16 @@ fn neighbors(path: &Path) -> String {
 }
 
 fn photo(path: &Path) -> Result<DynamicImage> {
-    let mut decoder = ImageReader::open(path)?
-        .with_guessed_format()?
-        .into_decoder()
-        .with_context(|| {
-            format!(
-                "cannot read the picture {}. Use JPEG, PNG, WebP, GIF or SVG",
-                path.display()
-            )
-        })?;
+    let mut decoder = decoder(path)?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+fn decoder(path: &Path) -> Result<impl ImageDecoder> {
+    let reader = ImageReader::open(path)?.with_guessed_format()?;
+    Ok(reader.into_decoder()?)
 }
 
 fn drawing(path: &Path, width: u32) -> Result<DynamicImage> {
@@ -159,10 +161,11 @@ pub fn encode(image: &DynamicImage, most: u32) -> Result<Encoded> {
 }
 
 fn shrink(image: &DynamicImage, most: u32) -> Cow<'_, DynamicImage> {
-    if image.width() > most {
-        Cow::Owned(image.resize(most, u32::MAX, FilterType::Lanczos3))
-    } else {
+    let width = image.width().min(most);
+    if width == image.width() {
         Cow::Borrowed(image)
+    } else {
+        Cow::Owned(image.resize(width, u32::MAX, FilterType::Lanczos3))
     }
 }
 
@@ -319,6 +322,8 @@ mod tests {
         assert!(error("a.heic", b"").contains("Convert it to JPEG first"));
         assert!(error("a.HEIF", b"").contains("Convert it to JPEG first"));
         assert!(error("a.jpg", b"text").contains("Use JPEG, PNG, WebP, GIF or SVG"));
+        let photo = encode(&noise(60, 40), 60).unwrap().bytes;
+        assert!(error("a.jpg", &photo[..300]).contains("cannot read the picture"));
         assert!(error("a.svg", b"text").contains("is not a valid SVG"));
 
         let folder = tempfile::tempdir().unwrap();

@@ -77,6 +77,11 @@ pub fn email(subject: &str, size: usize) -> Vec<String> {
     warnings
 }
 
+pub fn letters(text: &str) -> Option<String> {
+    let missing: String = missing_letters(text).into_iter().collect();
+    (!missing.is_empty()).then(|| format!("the PDF fonts do not have these characters: {missing}"))
+}
+
 /// Characters that the PDF would show as empty boxes, such as emojis.
 pub fn missing_letters(text: &str) -> Vec<char> {
     let mut fonts = resvg::usvg::fontdb::Database::new();
@@ -125,6 +130,7 @@ mod tests {
 
     #[test]
     fn finds_emojis() {
+        assert_eq!(letters("Grüße"), None);
         assert_eq!(missing_letters("Grüße „hier“\n\u{7} 🎄 🎄"), ['🎄']);
     }
 

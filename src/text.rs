@@ -67,24 +67,43 @@ fn look(title: &str) -> (Option<Width>, bool) {
     (width, words.iter().any(|word| word == "centered"))
 }
 
-/// A line like `[Picture: cookies.jpg, small]` as the name of the file and the title for the Markdown picture.
-/// Without a size or position the picture is medium and centered.
-pub fn note(line: &str) -> Option<(String, String)> {
-    let (label, mut rest) = line.trim().strip_prefix('[')?.strip_suffix(']')?.split_once(':')?;
-    if !matches!(label.trim().to_lowercase().as_str(), "picture" | "bild") {
-        return None;
-    }
-    let mut words = Vec::new();
-    // A comma can also be part of the file name.
-    while let Some((before, last)) = rest.rsplit_once(',') {
-        let Some(found) = last.split_whitespace().map(look_word).collect::<Option<Vec<_>>>() else { break };
-        words.extend(found);
-        rest = before;
-    }
-    let file = rest.trim().trim_matches(['"', '„', '“', '”']);
-    let size = words.iter().find(|word| !matches!(word.as_str(), "centered" | "left")).map_or("medium", |word| word);
-    let position = if words.iter().any(|word| word == "left") { "" } else { " centered" };
-    (!file.is_empty()).then(|| (file.to_string(), format!("{size}{position}")))
+/// The file and the comma-separated words behind it, if the line is a picture note like `[Picture: cookies.jpg, small]`
+fn note(line: &str) -> Option<&str> {
+    let (label, rest) = line.trim().strip_prefix('[')?.strip_suffix(']')?.split_once(':')?;
+    let rest = rest.trim();
+    (matches!(label.trim().to_lowercase().as_str(), "picture" | "bild") && !rest.is_empty() && !rest.starts_with(',')).then_some(rest)
+}
+
+pub fn is_note(line: &str) -> bool {
+    note(line).is_some()
+}
+
+/// Picture notes that stand inside other text, where `import` cannot replace them
+pub fn notes_inside(text: &str) -> Vec<String> {
+    let notes = text.match_indices(']').filter_map(|(end, _)| {
+        let found = &text[text[..end].rfind('[')?..=end];
+        is_note(found).then(|| found.split_whitespace().collect::<Vec<_>>().join(" "))
+    });
+    notes.map(|note| format!("the picture note \"{note}\" is inside other text and stays there as words. It needs a line of its own. Correct the text file and import it again into a new folder.")).collect()
+}
+
+/// Splits a note into the file and the words behind it. A comma can also be part of the file name.
+fn split_note<'a>(rest: &'a str, names: &[String]) -> (&'a str, Vec<&'a str>) {
+    let clean = |file: &'a str| file.trim().trim_matches(['"', '„', '“', '”']);
+    let is_file = |file: &str| {
+        let name = file.to_lowercase();
+        [".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".heic", ".heif"].iter().any(|ending| name.ends_with(ending))
+    };
+    let known = |part: &str| part.split_whitespace().all(|word| look_word(word).is_some());
+    let cuts: Vec<(&str, &str)> = std::iter::once((rest, "")).chain(rest.rmatch_indices(',').map(|(i, _)| (&rest[..i], &rest[i + 1..]))).collect();
+    let (file, words) = cuts
+        .iter()
+        .find(|(file, _)| supplied(clean(file), names).is_some())
+        .or_else(|| cuts.iter().find(|(file, _)| is_file(clean(file))))
+        // Without a file ending, only words that are known are not part of the name.
+        .or_else(|| cuts.iter().rfind(|(_, words)| words.split(',').all(known)))
+        .unwrap_or(&cuts[0]);
+    (clean(file), words.split([' ', ',']).filter(|word| !word.is_empty()).collect())
 }
 
 /// The supplied picture that a text means. The letter may differ in upper case, the folder or a missing file ending.
@@ -105,19 +124,32 @@ pub fn picture(file: &str, alt: &str, title: &str) -> String {
     format!("![{}]({file}{title})", escape(alt).replace('\n', " "))
 }
 
-/// The Markdown for a line that is a picture note. A picture that was not supplied keeps its name, so that `build` stops there.
-pub fn note_picture(line: &str, names: &[String]) -> Option<String> {
-    let (file, title) = note(line)?;
-    let name = supplied(&file, names).map_or_else(|| file.rsplit(['/', '\\']).next().unwrap_or(&file), |name| name);
+/// The Markdown for a line that is a picture note, and warnings. Without a size or position the picture is medium and centered.
+/// A picture that was not supplied keeps its name, so that `build` stops there.
+pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) -> Option<String> {
+    let (file, words) = split_note(note(line)?, names);
+    let (known, unknown): (Vec<_>, Vec<_>) = words.into_iter().partition(|word| look_word(word).is_some());
+    let known: Vec<String> = known.into_iter().filter_map(look_word).collect();
+    let size = known.iter().find(|word| !matches!(word.as_str(), "centered" | "left")).map_or("medium", |word| word);
+    let position = if known.iter().any(|word| word == "left") { "" } else { " centered" };
+    let title = format!("{size}{position}");
+    if !unknown.is_empty() {
+        warnings.push(format!(
+            "the picture note \"{}\" has an unknown size or position: \"{}\". The picture is now \"{title}\". Allowed are small (klein), medium (mittel), full (groß), a width up to 536, centered (zentriert) and left (links). Correct it in content.md.",
+            line.trim(),
+            unknown.join(" ")
+        ));
+    }
+    let name = supplied(file, names).map_or_else(|| file.rsplit(['/', '\\']).next().unwrap_or(file), |name| name);
     Some(picture(&format!("images/{name}"), "", &title))
 }
 
 /// Replaces the picture notes in a Markdown file and corrects the paths of the supplied pictures.
-pub fn place_pictures(markdown: &str, names: &[String]) -> String {
+pub fn place_pictures(markdown: &str, names: &[String], warnings: &mut Vec<String>) -> String {
     let mut lines: Vec<String> = Vec::new();
     for line in markdown.split('\n') {
         // Some programs write \[ instead of [.
-        let Some(picture) = note_picture(&line.replace('\\', ""), names) else {
+        let Some(picture) = note_picture(&line.replace('\\', ""), names, warnings) else {
             lines.push(line.into());
             continue;
         };
@@ -392,14 +424,33 @@ mod tests {
 
     #[test]
     fn reads_picture_notes() {
-        let read = |line| note(line).map(|(file, title)| format!("{file}|{title}"));
-        assert_eq!(read("[Picture: cookies.jpg]").unwrap(), "cookies.jpg|medium centered");
-        assert_eq!(read(" [bild: Anna, Paul.jpg, klein, links] ").unwrap(), "Anna, Paul.jpg|small");
-        assert_eq!(read("[Picture: a.jpg, 380]").unwrap(), "a.jpg|380 centered");
-        assert_eq!(read("[Picture: a.jpg, tiny]").unwrap(), "a.jpg, tiny|medium centered");
-        assert_eq!(read("[Foto: Anna Müller]"), None);
-        assert_eq!(read("See [Picture: a.jpg]"), None);
-        assert_eq!(read("[Picture: ]"), None);
+        let names = ["cookies.jpg", "Anna, Paul.jpg"].map(String::from);
+        let read = |line| {
+            let mut warnings = Vec::new();
+            (note_picture(line, &names, &mut warnings).unwrap_or_default(), warnings.len())
+        };
+        let is = |file: &str, title: &str, warnings| (picture(file, "", title), warnings);
+        assert_eq!(read("[Picture: cookies.jpg]"), is("images/cookies.jpg", "medium centered", 0));
+        assert_eq!(read("[Picture: cookies, 380]"), is("images/cookies.jpg", "380 centered", 0));
+        assert_eq!(read(" [bild: Anna, Paul.jpg, klein, links] "), is("images/Anna, Paul.jpg", "small", 0));
+        assert_eq!(read("[Bild: Anna, Paul]"), is("images/Anna, Paul.jpg", "medium centered", 0));
+        // Not supplied
+        assert_eq!(read("[Picture: one, two.jpg, small]"), is("images/one, two.jpg", "small centered", 0));
+        assert_eq!(read("[Picture: one, two, small]"), is("images/one, two", "small centered", 0));
+        // Unknown words
+        assert_eq!(read("[Picture: cookies.jpg, smal]"), is("images/cookies.jpg", "medium centered", 1));
+        assert_eq!(read("[Picture: cookies, left, smal]"), is("images/cookies.jpg", "medium", 1));
+        assert_eq!(read("[Picture: missing.jpg, smal]"), is("images/missing.jpg", "medium centered", 1));
+        for text in ["[Foto: Anna Müller]", "See [Picture: a.jpg]", "[Picture: ]"] {
+            assert!(!is_note(text));
+        }
+    }
+
+    #[test]
+    fn finds_notes_inside_text() {
+        let found = notes_inside("a [1] First [Picture: cookies.jpg] second. [Foto: Anna] ]");
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("\"[Picture: cookies.jpg]\""));
     }
 
     #[test]
@@ -414,7 +465,7 @@ mod tests {
     fn places_pictures_in_markdown() {
         let names = ["my cookies.jpg".to_string()];
         assert_eq!(
-            place_pictures("one\\\n\\[Picture: my cookies\\]\ntwo ![*Our* cat](pics/my%20cookies.jpg \"380\") and ![](other.jpg)", &names),
+            place_pictures("one\\\n\\[Picture: my cookies\\]\ntwo ![*Our* cat](pics/my%20cookies.jpg \"380\") and ![](other.jpg)", &names, &mut Vec::new()),
             "one\n\n![](<images/my cookies.jpg> \"medium centered\")\n\ntwo ![Our cat](<images/my cookies.jpg> \"380\") and ![](other.jpg)"
         );
     }

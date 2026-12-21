@@ -78,6 +78,9 @@ cargo install --locked cargo-machete@0.9.2 cargo-llvm-cov@0.9.0 cargo-crap@0.9.0
 - Unit tests sit next to the code.
 - End-to-end tests run the program as a user would and check only its output and
   files. They don't call its internal functions.
+- Use `proptest` for a rule that must hold for every text, such as "building an
+  import changes no word". Commit the files it saves in `proptest-regressions/`, and
+  add a normal test for the case it found.
 
 ## Commits
 

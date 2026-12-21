@@ -52,6 +52,7 @@ struct Outputs {
 pub fn run(folder: &Path) -> Result<()> {
     let job = Job::read(folder)?;
     let mut warnings = check::unreadable(&job.theme);
+    warnings.extend(text::notes_inside(&job.plain()));
     let changes = job.changes()?;
     let made = write(&job, &mut warnings)?;
     report(&changes, &made, &warnings);
@@ -64,7 +65,13 @@ fn write(job: &Job, warnings: &mut Vec<String>) -> Result<Vec<String>> {
     let pdf = pdf(job, &pictures, &mut outputs, warnings)?;
     email(job, &pictures, pdf.as_deref(), &mut outputs, warnings);
     markdown(job, &pictures.files, &mut outputs)?;
-    outputs.write(&job.folder)
+    let folder = job.folder.join("output");
+    outputs.write(&folder).with_context(|| {
+        format!(
+            "cannot write to {}. Close the files in it and build again",
+            folder.display()
+        )
+    })
 }
 
 fn report(changes: &[String], made: &[String], warnings: &[String]) {
@@ -92,8 +99,7 @@ impl Job {
                 "\"outputs\" in letter.json is empty. Choose from email, html, pdf and markdown."
             );
         }
-        let markdown =
-            fs::read_to_string(folder.join("content.md")).context("cannot read content.md")?;
+        let markdown = config::read_text(&folder.join("content.md"))?;
         Ok(Job {
             folder: folder.into(),
             letter,
@@ -158,7 +164,6 @@ impl Pictures {
             let image = images::open(&job.folder.join(file), EMAIL)?;
             pictures.add(&format!("picture-{}", i + 1), &image, EMAIL, PRINT)?;
         }
-        warnings.extend(text::notes_inside(&job.plain()));
         warnings.extend(unused(&job.folder, &pictures.files).iter().map(|picture| {
             format!("the picture {picture} is not in the letter. Ask the user where it belongs, unless it only shows the style.")
         }));
@@ -209,12 +214,8 @@ impl Pictures {
 
 impl Outputs {
     /// Deletes the old files, writes the new ones and returns their names.
-    fn write(&self, job: &Path) -> Result<Vec<String>> {
-        let folder = job.join("output");
-        if folder.exists() {
-            fs::remove_dir_all(&folder)?;
-        }
-        fs::create_dir_all(&folder)?;
+    fn write(&self, folder: &Path) -> Result<Vec<String>> {
+        empty(folder)?;
         for (name, bytes) in &self.pictures {
             let file = folder.join(name);
             fs::create_dir_all(file.parent().unwrap())?;
@@ -228,6 +229,14 @@ impl Outputs {
         };
         self.files.iter().map(write).collect()
     }
+}
+
+fn empty(folder: &Path) -> Result<()> {
+    if folder.exists() {
+        fs::remove_dir_all(folder)?;
+    }
+    fs::create_dir_all(folder)?;
+    Ok(())
 }
 
 /// Makes the PDF, and returns it when the email needs it as an attachment.
@@ -309,6 +318,11 @@ fn original(job: &Path) -> Result<String> {
         .with_context(|| format!("cannot read {}", folder.display()))?
         .flatten()
         .map(|entry| entry.path())
+        // Word puts "~$a.docx" next to an open file, and macOS can add "._a.docx".
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            !name.starts_with(['~', '.'])
+        })
         .find(|path| {
             let kind = path
                 .extension()

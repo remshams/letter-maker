@@ -20,9 +20,10 @@ pub static FONTS: [&[u8]; 8] = [
     include_bytes!("../fonts/Arimo-BoldItalic.ttf"),
 ];
 
-const SIZE: f64 = 12.5;
+/// The text sizes to try until the letter fits, in points
+const SIZES: [f64; 7] = [12.5, 12.0, 11.5, 11.0, 10.5, 10.0, 9.5];
+/// Small text is only worth it when it saves the page.
 const NORMAL: f64 = 11.0;
-const SMALLEST: f64 = 9.5;
 /// The tallest picture that fits on a page, in points
 const TALLEST: f64 = 700.0;
 
@@ -197,18 +198,20 @@ pub fn make(
         let pages = document.pages().len();
         Ok((document, pages))
     };
-    let mut size = SIZE;
-    let (mut document, mut pages) = compile(size)?;
-    while pages > letter.max_pages && size > SMALLEST {
-        size -= 0.5;
-        (document, pages) = compile(size)?;
-    }
-    // Small text is only worth it when it saves the page.
-    if pages > letter.max_pages {
-        size = NORMAL;
-        (document, pages) = compile(size)?;
-    }
+    let (document, pages, size) = fit(letter.max_pages, compile)?;
     let bytes = typst_pdf::pdf(&document, &Default::default())
         .map_err(|error| anyhow!("cannot write the PDF: {error:?}"))?;
     Ok(Pdf { bytes, pages, size })
+}
+
+/// Compiles with the largest text that needs at most `most` pages.
+fn fit<T>(most: usize, compile: impl Fn(f64) -> Result<(T, usize)>) -> Result<(T, usize, f64)> {
+    for size in SIZES {
+        let (document, pages) = compile(size)?;
+        if pages <= most {
+            return Ok((document, pages, size));
+        }
+    }
+    let (document, pages) = compile(NORMAL)?;
+    Ok((document, pages, NORMAL))
 }

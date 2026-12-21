@@ -22,7 +22,8 @@ pub fn changes(original: &str, now: &str) -> Vec<String> {
             if j >= b.len() || (i < a.len() && table[i + 1][j] >= table[i][j + 1]) { i += 1 } else { j += 1 }
         }
         let before = a[from_a.saturating_sub(3)..from_a].join(" ");
-        out.push(format!("after \"{before}\": original \"{}\", now \"{}\"", a[from_a..i].join(" "), b[from_b..j].join(" ")));
+        let place = if before.is_empty() { "at the start".into() } else { format!("after \"{before}\"") };
+        out.push(format!("{place}: original \"{}\", now \"{}\"", a[from_a..i].join(" "), b[from_b..j].join(" ")));
     }
     out
 }

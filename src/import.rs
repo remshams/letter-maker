@@ -100,7 +100,7 @@ fn report(job: &Path, source: &Source) -> Result<()> {
     };
     println!("Wrote {}", job.join("content.md").display());
     println!("Wrote {}", job.join("letter.json").display());
-    println!("Words: {}", docx::words(&source.plain).len());
+    println!("Words: {}", text::words(&source.plain).len());
     println!("Subject: {subject}");
     report_pictures(job, &text::pictures(&text::parse(&source.markdown)))?;
     for warning in &source.warnings {
@@ -211,7 +211,7 @@ fn from_text(text: &str, names: &[String]) -> Source {
             plain.push(title.to_string());
         } else {
             let lines = lines.join("\n");
-            markdown.push(text::escape(&lines).replace('\n', "\\\n"));
+            markdown.push(text::escape_lines(&lines));
             plain.push(lines);
         }
     }
@@ -283,6 +283,13 @@ mod tests {
 
     use super::*;
 
+    fn source(name: &str, content: &str) -> Result<Source> {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(name);
+        fs::write(&file, content).unwrap();
+        read(&file, &["cookies.jpg".into()])
+    }
+
     #[test]
     fn reads_windows_text_with_a_subject() {
         let folder = tempfile::tempdir().unwrap();
@@ -296,44 +303,31 @@ mod tests {
         assert_eq!(source.subject, "Grüße");
         assert_eq!(source.markdown, "Liebe Alle,\n\n1\\. Advent\\\nIhr Team\n");
         assert_eq!(
-            docx::words(&text::plain(&text::parse(&source.markdown), false)),
-            docx::words(&source.plain)
+            text::words(&text::plain(&text::parse(&source.markdown), false)),
+            text::words(&source.plain)
         );
     }
 
     #[test]
     fn reads_a_heading_in_a_text_file() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("brief.txt");
-        fs::write(&file, "Betreff: Fest\n\n# Unser Fest\n\n#danke an alle\n").unwrap();
-        let source = read(&file, &[]).unwrap();
+        let source = source("a.txt", "Betreff: Fest\n\n# Unser Fest\n\n#danke an alle\n").unwrap();
         assert_eq!(source.markdown, "# Unser Fest\n\n\\#danke an alle\n");
         assert_eq!(source.plain, "Unser Fest\n\n#danke an alle");
     }
 
     #[test]
     fn reads_notes_in_a_text_file() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("brief.txt");
-        fs::write(
-            &file,
+        let source = source(
+            "a.txt",
             "[Picture: top.png, full]\nSubject: Hi\n\nDear all,\n[Picture: Cookies]\nbye\nAnna",
         )
         .unwrap();
-        let source = read(&file, &["cookies.jpg".into()]).unwrap();
         assert_eq!(source.subject, "Hi");
         assert_eq!(
             source.markdown.replace("\n\n\n", "\n\n"),
             "![](images/top.png \"full centered\")\n\nDear all,\n\n![](images/cookies.jpg \"medium centered\")\n\nbye\\\nAnna\n"
         );
         assert_eq!(source.plain, "Dear all,\n\nbye\nAnna");
-    }
-
-    fn source(name: &str, content: &str) -> Result<Source> {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join(name);
-        fs::write(&file, content).unwrap();
-        read(&file, &["cookies.jpg".into()])
     }
 
     #[test]
@@ -388,7 +382,7 @@ mod tests {
         fn reading_text_changes_no_word(text in "([ -~äöü\n]|\\[Bild: a\\]\n|&[a-z]{2,4};|# |- |\n\n){0,25}") {
             if let Ok(source) = source("a.txt", &text) {
                 let back = text::plain(&text::parse(&source.markdown), false);
-                prop_assert_eq!(docx::words(&back), docx::words(&source.plain));
+                prop_assert_eq!(text::words(&back), text::words(&source.plain));
             }
         }
     }

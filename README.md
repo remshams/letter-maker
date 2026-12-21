@@ -1,0 +1,33 @@
+# Letter maker
+
+An agent skill that turns a text and pictures into a designed email, PDF, web page or Markdown file. The agent talks to the user and chooses the design. A small Rust program writes the files and checks that no word of the text changed.
+
+This is a proof of concept. It was built for Claude Code on macOS, but the skill uses nothing that only Claude has.
+
+## Install
+
+```sh
+./package.sh aarch64-apple-darwin   # Mac with Apple chip
+./package.sh                        # this computer
+```
+
+Unpack `dist/letter-maker-<system>.zip` into the skills folder of the agent, for Claude Code `~/.claude/skills/`. If the program has lost its permission to run, use `chmod +x letter-maker/bin/letter-maker`.
+
+## How it works
+
+- `skill/SKILL.md` tells the agent what to do. `skill/themes/` has two sample themes.
+- `import` reads a .docx, .txt or .md file and writes `content.md` and `letter.json` (`src/import.rs`, `src/docx.rs`).
+- `build` reads both and the theme, and writes the outputs (`src/build.rs`).
+- `src/text.rs` turns Markdown into blocks. `src/email.rs` and `src/pdf.rs` draw these blocks. Both know the same three layouts.
+- The email is made of tables with inline styles, because classic Outlook uses Word to show it.
+- The PDF comes from Typst, which is part of the program. No browser is needed.
+- `src/check.rs` compares the words with the original in `input/`, which is read again on every build.
+
+## Known limits
+
+- Pictures don't move. A GIF shows its first frame.
+- Tables in Word files become paragraphs. Footnotes, headers and footers are left out with a warning.
+- Outlook for Mac can change the colors in dark mode.
+- The email uses Georgia or Arial. The PDF uses Gelasio or Arimo, free fonts with the same widths.
+
+The fonts in `fonts/` are under the SIL Open Font License.

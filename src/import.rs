@@ -35,6 +35,12 @@ pub fn run(file: &Path, pictures: &[PathBuf], job: &Path) -> Result<()> {
         .iter()
         .map(|picture| name(picture).to_string_lossy().into_owned())
         .collect();
+    if let Some(i) = (1..supplied.len()).find(|i| supplied[..*i].contains(&supplied[*i])) {
+        bail!(
+            "two pictures have the name {}. Rename one of them, also in the text.",
+            supplied[i]
+        );
+    }
     let source = read(file, &supplied)?;
     let letter = Letter {
         subject: source.subject.clone(),
@@ -77,7 +83,8 @@ fn write(
 
 fn copy(file: &Path, folder: &Path) -> Result<()> {
     fs::create_dir_all(folder)?;
-    fs::copy(file, folder.join(name(file)))?;
+    // The file can already be in this folder, and fs::copy would empty it.
+    fs::write(folder.join(name(file)), fs::read(file)?)?;
     Ok(())
 }
 
@@ -204,6 +211,7 @@ fn from_markdown(markdown: &str, names: &[String]) -> Source {
     });
     // Markdown can read the next line differently when the subject is gone.
     source.plain = text::plain(&text::parse(&source.markdown), false);
+    source.warnings.extend(text::unused_links(&source.markdown));
     source
 }
 
@@ -276,12 +284,21 @@ fn without_subject(source: Source) -> Source {
         return source;
     };
     lines.remove(i);
+    // In Markdown the subject can be a heading with a line of "=" or "-" below it.
+    if lines.get(i).is_some_and(|line| is_underline(line)) {
+        lines.remove(i);
+    }
     Source {
         markdown: lines.join("\n").trim_start().to_string(),
         subject: subject.to_string(),
         plain: rest.trim_start().to_string(),
         ..source
     }
+}
+
+fn is_underline(line: &str) -> bool {
+    let line = line.trim_end();
+    !line.is_empty() && (line.trim_matches('=').is_empty() || line.trim_matches('-').is_empty())
 }
 
 fn subject(line: &str) -> Option<&str> {
@@ -396,6 +413,28 @@ mod tests {
             assert_eq!(source.markdown.trim(), "Dear all");
             assert_eq!(source.plain, "Dear all");
         }
+    }
+
+    #[test]
+    fn takes_a_subject_that_is_a_heading() {
+        for text in [
+            "# Subject: Hi\nDear",
+            "Subject: Hi\n===\nDear",
+            "Subject: Hi\n---\n\nDear",
+        ] {
+            let source = source("a.md", text).unwrap();
+            assert_eq!(source.subject, "Hi");
+            assert_eq!(source.markdown.trim(), "Dear");
+        }
+        let source = source("a.txt", "Subject: Hi\n\n===\nDear").unwrap();
+        assert_eq!(source.plain, "===\nDear");
+    }
+
+    #[test]
+    fn warns_about_text_that_markdown_reads_as_an_unused_link() {
+        let source = source("a.md", "Subject: Hi\n[Anna]: hello\n\nBye").unwrap();
+        assert_eq!(source.plain, "Bye");
+        assert_eq!(source.warnings.len(), 1);
     }
 
     #[test]

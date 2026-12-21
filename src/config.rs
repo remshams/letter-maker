@@ -116,9 +116,15 @@ fn center() -> [f64; 2] {
 }
 
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    serde_json::from_str(&read_text(path)?)
+        .with_context(|| format!("{} is not valid", path.display()))
+}
+
+pub fn read_text(path: &Path) -> Result<String> {
     let text =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
+    // Some Windows programs write an invisible mark at the start.
+    Ok(text.trim_start_matches('\u{feff}').into())
 }
 
 impl Theme {

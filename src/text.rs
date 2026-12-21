@@ -228,16 +228,7 @@ pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) ->
             None => unknown.push(word),
         }
     }
-    let size = known
-        .iter()
-        .find(|word| !matches!(word.as_str(), "centered" | "left"))
-        .map_or("medium", |word| word);
-    let position = if known.iter().any(|word| word == "left") {
-        ""
-    } else {
-        " centered"
-    };
-    let title = format!("{size}{position}");
+    let title = note_look(&known);
     if !unknown.is_empty() {
         warnings.push(format!(
             "the picture note \"{}\" has an unknown size or position: \"{}\". The picture is now \"{title}\". Allowed are small (klein), medium (mittel), full (groß), a width up to 536, centered (zentriert) and left (links). Correct it in content.md.",
@@ -250,6 +241,20 @@ pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) ->
         String::as_str,
     );
     Some(picture(&format!("images/{name}"), "", &title))
+}
+
+/// The picture title for the known words of a note
+fn note_look(words: &[String]) -> String {
+    let size = words
+        .iter()
+        .find(|word| !matches!(word.as_str(), "centered" | "left"))
+        .map_or("medium", |word| word);
+    let position = if words.iter().any(|word| word == "left") {
+        ""
+    } else {
+        " centered"
+    };
+    format!("{size}{position}")
 }
 
 /// Replaces the picture notes in a Markdown file and corrects the paths of the supplied pictures.

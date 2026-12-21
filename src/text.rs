@@ -63,12 +63,11 @@ const LOOK_WORDS: [(&str, &[&str]); 5] = [
 /// The English name of a size or position. A number stays as it is.
 fn look_word(word: &str) -> Option<String> {
     let word = word.trim().to_lowercase();
-    let name = LOOK_WORDS
+    LOOK_WORDS
         .iter()
         .find(|(_, words)| words.contains(&word.as_str()))
-        .map(|(name, _)| name.to_string());
-    let number = || word.parse::<NonZeroU32>().ok();
-    name.or_else(|| number().map(|width| width.to_string()))
+        .map(|(name, _)| name.to_string())
+        .or_else(|| Some(word.parse::<NonZeroU32>().ok()?.to_string()))
 }
 
 /// Width and position from a picture title. Any other title is only a title.
@@ -201,10 +200,13 @@ pub fn heading(level: usize, title: &str) -> String {
 /// A picture that was not supplied keeps its name, so that `build` stops there.
 pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) -> Option<String> {
     let (file, words) = split_note(note(line)?, names);
-    let (known, unknown): (Vec<_>, Vec<_>) = words
-        .into_iter()
-        .partition(|word| look_word(word).is_some());
-    let known: Vec<String> = known.into_iter().filter_map(look_word).collect();
+    let (mut known, mut unknown) = (Vec::new(), Vec::new());
+    for word in words {
+        match look_word(word) {
+            Some(name) => known.push(name),
+            None => unknown.push(word),
+        }
+    }
     let size = known
         .iter()
         .find(|word| !matches!(word.as_str(), "centered" | "left"))
@@ -224,7 +226,7 @@ pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) ->
     }
     let name = supplied(file, names).map_or_else(
         || file.rsplit(['/', '\\']).next().unwrap_or(file),
-        |name| name,
+        String::as_str,
     );
     Some(picture(&format!("images/{name}"), "", &title))
 }
@@ -499,6 +501,16 @@ pub fn pictures(blocks: &[Block]) -> Vec<String> {
     out
 }
 
+/// The words that must stay the same from the original to the finished letter
+pub fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(String::from).collect()
+}
+
+/// Plain text as Markdown that keeps its line breaks
+pub fn escape_lines(text: &str) -> String {
+    escape(text).replace('\n', "\\\n")
+}
+
 /// Makes plain text safe to stand in Markdown, so that "1. Advent" does not become a list.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -537,7 +549,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::docx::words;
 
     #[test]
     fn escaped_text_reads_back_unchanged() {

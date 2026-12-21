@@ -181,27 +181,34 @@ pub fn make(
     pictures: &[Picture],
     file: &dyn Fn(&str) -> Option<usize>,
 ) -> Result<Pdf> {
-    let compile = |size: f64| -> Result<(PagedDocument, usize)> {
-        let engine = TypstEngine::builder()
-            .main_file(source(letter, theme, blocks, pictures, file, size))
-            .fonts(FONTS)
-            .with_static_file_resolver(
-                pictures
-                    .iter()
-                    .map(|picture| (picture.name.as_str(), picture.image.bytes.clone())),
-            )
-            .build();
-        let document: PagedDocument = engine
-            .compile()
-            .output
-            .map_err(|error| anyhow!("cannot make the PDF: {error}"))?;
-        let pages = document.pages().len();
-        Ok((document, pages))
+    let compile = |size| {
+        compile(
+            source(letter, theme, blocks, pictures, file, size),
+            pictures,
+        )
     };
     let (document, pages, size) = fit(letter.max_pages, compile)?;
     let bytes = typst_pdf::pdf(&document, &Default::default())
         .map_err(|error| anyhow!("cannot write the PDF: {error:?}"))?;
     Ok(Pdf { bytes, pages, size })
+}
+
+fn compile(source: String, pictures: &[Picture]) -> Result<(PagedDocument, usize)> {
+    let engine = TypstEngine::builder()
+        .main_file(source)
+        .fonts(FONTS)
+        .with_static_file_resolver(
+            pictures
+                .iter()
+                .map(|picture| (picture.name.as_str(), picture.image.bytes.clone())),
+        )
+        .build();
+    let document: PagedDocument = engine
+        .compile()
+        .output
+        .map_err(|error| anyhow!("cannot make the PDF: {error}"))?;
+    let pages = document.pages().len();
+    Ok((document, pages))
 }
 
 /// Compiles with the largest text that needs at most `most` pages.
@@ -214,4 +221,208 @@ fn fit<T>(most: usize, compile: impl Fn(f64) -> Result<(T, usize)>) -> Result<(T
     }
     let (document, pages) = compile(NORMAL)?;
     Ok((document, pages, NORMAL))
+}
+
+#[cfg(test)]
+mod tests {
+    use typst_library::layout::{Frame, FrameItem};
+
+    use super::*;
+
+    fn letter(layout: &str) -> Letter {
+        serde_json::from_value(serde_json::json!({
+            "subject": "Our \"party\"", "language": "de-AT", "outputs": [], "layout": layout
+        }))
+        .unwrap()
+    }
+
+    fn theme(font: &str) -> Theme {
+        let slot = |alt: &str| serde_json::json!({"file": "a", "alt": alt});
+        serde_json::from_value(serde_json::json!({
+            "colors": {"page": "#000001", "paper": "#000002", "text": "#000003", "heading": "#000004"},
+            "font": font,
+            "images": {"top": slot("above"), "bottom": slot("below"), "side": slot("beside")}
+        }))
+        .unwrap()
+    }
+
+    fn picture(name: &str, width: u32, height: u32) -> Picture {
+        let image = image::DynamicImage::new_rgb8(width, height);
+        let image = crate::images::encode(&image, width).unwrap();
+        Picture {
+            name: name.into(),
+            image,
+        }
+    }
+
+    fn typst(markdown: &str, pictures: &[Picture]) -> String {
+        let typst = Typst {
+            pictures,
+            file: &|file| (file == "a.png").then_some(0),
+            column: 300.0,
+        };
+        typst.blocks(&text::parse(markdown))
+    }
+
+    #[test]
+    fn writes_every_kind_of_block() {
+        for (markdown, expected) in [
+            ("## a", "#heading(level: 2)[#\"a\";]"),
+            (
+                "a\\\n**b** *c*",
+                "#par[#\"a\";#linebreak();#strong[#\"b\";];#\" \";#emph[#\"c\";];]",
+            ),
+            (
+                "- a\n- b",
+                "#list([#par[#\"a\";]\n\n], [#par[#\"b\";]\n\n])",
+            ),
+            (
+                "3. a\n4. b",
+                "#enum(start: 3, [#par[#\"a\";]\n\n], [#par[#\"b\";]\n\n])",
+            ),
+            ("> a", "#pad(left: 6mm, emph[#par[#\"a\";]\n\n])"),
+            (
+                "***",
+                "#align(center, line(length: 20mm, stroke: 0.6pt + ink))",
+            ),
+            (
+                "[a](https://b.de)",
+                "#par[#link(\"https://b.de\")[#underline[#\"a\";]];]",
+            ),
+            ("[a]()", "#par[#\"a\";]"),
+            ("![](b.png)", "#par[]"),
+        ] {
+            assert_eq!(typst(markdown, &[]).trim_end(), expected);
+        }
+        assert_eq!(string("a \"b\" \\ c\nd"), r#""a \"b\" \\ c d""#);
+    }
+
+    #[test]
+    fn gives_pictures_their_width() {
+        let wide = [picture("p.png", 1000, 500)];
+        let tall = [picture("p.png", 100, 1000)];
+        for (markdown, pictures, width) in [
+            ("![](a.png \"100\")", &wide, "75pt"),
+            ("![](a.png)", &wide, "300pt"),
+            ("![](a.png \"small\")", &wide, "105pt"),
+            ("![](a.png \"full\")", &tall, "70pt"),
+        ] {
+            let expected = format!("#par[#box(image(\"p.png\", width: {width}, alt: \"\"));]\n\n");
+            assert_eq!(typst(markdown, pictures), expected);
+        }
+        let centered = typst("![b](a.png \"100 centered\")", &wide);
+        assert_eq!(
+            centered,
+            "#align(center)[#box(image(\"p.png\", width: 75pt, alt: \"b\"));]\n\n"
+        );
+        // Nothing is wider than in the email.
+        let typst = Typst {
+            pictures: &wide,
+            file: &|_| Some(0),
+            column: 1000.0,
+        };
+        assert!(
+            typst
+                .blocks(&text::parse("![](a.png)"))
+                .contains("width: 402pt")
+        );
+    }
+
+    fn page(layout: &str, pictures: &[Picture]) -> String {
+        let blocks = text::parse("Hi\n\n![](a.png \"full\")");
+        let last = pictures.len() - 1;
+        source(
+            &letter(layout),
+            &theme("sans"),
+            &blocks,
+            pictures,
+            &|_| Some(last),
+            11.5,
+        )
+    }
+
+    #[test]
+    fn puts_pictures_above_and_below() {
+        let around = [picture("top.png", 210, 40), picture("bottom.png", 210, 50)];
+        let source = page("top-bottom", &around);
+        for expected in [
+            "#let ink = rgb(\"#000004\")",
+            "#set document(title: \"Our \\\"party\\\"\")",
+            "fill: rgb(\"#000002\"), margin: (left: 26mm, right: 26mm, top: 22mm, bottom: 22mm), background: none)",
+            "#set text(font: \"Arimo\", size: 11.5pt, lang: \"de\", fill: rgb(\"#000003\"))",
+            "#place(top + left, dx: -26mm, dy: -22mm, image(\"top.png\", width: 210mm, alt: \"above\"))\n#v(29mm)\n",
+            "#v(1fr)\n#block(breakable: false, above: 8mm, height: 28mm, width: 100%, place(top + left, dx: -26mm, image(\"bottom.png\", width: 210mm, height: 50mm, alt: \"below\")))",
+            // 158 mm are 447.87 points.
+            "width: 447.87",
+        ] {
+            assert!(source.contains(expected), "{expected}\n{source}");
+        }
+        let flat = [picture("top.png", 210, 5), picture("bottom.png", 210, 5)];
+        let source = page("top-bottom", &flat);
+        assert!(source.contains("#v(0mm)") && source.contains("height: 1mm"));
+        // The layout decides which pictures are used.
+        assert!(!page("top", &around).contains("bottom.png\", width: 210mm"));
+    }
+
+    #[test]
+    fn puts_a_picture_beside_the_text() {
+        let source = page(
+            "side",
+            &[picture("side.png", 62, 297), picture("p.png", 900, 100)],
+        );
+        for expected in [
+            "margin: (left: 78mm, right: 20mm,",
+            "background: place(top + left, image(\"side.png\", width: 62mm, height: 100%, fit: \"cover\", alt: \"beside\"))",
+            // 112 mm are 317.48 points.
+            "width: 317.48",
+        ] {
+            assert!(source.contains(expected), "{expected}\n{source}");
+        }
+        assert!(!source.contains("#v("));
+    }
+
+    #[test]
+    fn takes_the_largest_text_that_fits() {
+        // Fits on one page at 10.5 points and on two at 12.
+        let compile = |size: f64| -> Result<((), usize)> {
+            Ok(((), 1 + usize::from(size > 10.5) + usize::from(size > 12.0)))
+        };
+        for (most, pages, size) in [(3, 3, 12.5), (2, 2, 12.0), (1, 1, 10.5), (0, 2, 11.0)] {
+            assert_eq!(fit(most, compile).unwrap(), ((), pages, size));
+        }
+    }
+
+    /// The text on a page in the order in which it is drawn
+    fn drawn(frame: &Frame) -> String {
+        frame
+            .items()
+            .map(|(_, item)| match item {
+                FrameItem::Text(text) => text.text.to_string(),
+                FrameItem::Group(group) => drawn(&group.frame),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shows_every_word() {
+        let markdown = "# Gr\u{fc}\u{df}e #1\n\na \\*b\\* #let x \"q\" \\\\ $c$ **d** *e* [f](g:h)\\\ni @j <k>\n\n> l ~ m -- n\n\n- o\n- p";
+        let blocks = text::parse(markdown);
+        let source = source(
+            &letter("top"),
+            &theme("serif"),
+            &blocks,
+            &[],
+            &|_| None,
+            12.0,
+        );
+        let (document, pages) = compile(source, &[]).unwrap();
+        assert_eq!(pages, 1);
+        let squeezed = |text: &str| {
+            text.replace(char::is_whitespace, "")
+                .replace('\u{2022}', "")
+        };
+        let shown = squeezed(&drawn(&document.pages()[0].frame));
+        assert_eq!(shown, squeezed(&text::plain(&blocks, false)));
+    }
 }

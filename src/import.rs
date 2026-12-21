@@ -1,5 +1,6 @@
 //! Starts a letter: copies the originals and writes content.md and letter.json.
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
@@ -35,13 +36,12 @@ pub fn run(file: &Path, pictures: &[PathBuf], job: &Path) -> Result<()> {
         .iter()
         .map(|picture| name(picture).to_string_lossy().into_owned())
         .collect();
-    if let Some(i) = (1..supplied.len()).find(|i| supplied[..*i].contains(&supplied[*i])) {
-        bail!(
-            "two pictures have the name {}. Rename one of them, also in the text.",
-            supplied[i]
-        );
-    }
     let source = read(file, &supplied)?;
+    check_names(
+        supplied
+            .iter()
+            .chain(source.images.iter().map(|(name, _)| name)),
+    )?;
     let letter = Letter {
         subject: source.subject.clone(),
         language: language(&source.plain).into(),
@@ -53,6 +53,19 @@ pub fn run(file: &Path, pictures: &[PathBuf], job: &Path) -> Result<()> {
     };
     write(job, file, pictures, &source, &letter)?;
     report(job, &source)
+}
+
+/// Stops when one picture would replace another. macOS and Windows ignore upper case.
+fn check_names<'a>(names: impl Iterator<Item = &'a String>) -> Result<()> {
+    let mut known = HashSet::new();
+    for name in names {
+        if !known.insert(name.to_lowercase()) {
+            bail!(
+                "two pictures have the name {name}. If they are the same, for example because the Word file holds it too, leave one out. Otherwise rename one, also in the text."
+            );
+        }
+    }
+    Ok(())
 }
 
 fn name(path: &Path) -> &OsStr {
@@ -202,16 +215,18 @@ fn from_markdown(markdown: &str, names: &[String]) -> Source {
     if letter.is_some() {
         warnings.push("the lines between --- at the start of the file are settings of another program, so they were not imported. If they belong to the letter, remove both --- and import the file again into a new folder.".into());
     }
-    let markdown = text::place_pictures(letter.unwrap_or(markdown), names, &mut warnings);
+    let placed = text::place_pictures(letter.unwrap_or(markdown), names, &mut warnings);
     let mut source = without_subject(Source {
-        plain: text::plain(&text::parse(&markdown), false),
-        markdown,
+        plain: text::plain(&text::parse(&placed), false),
+        markdown: placed,
         warnings,
         ..Source::default()
     });
     // Markdown can read the next line differently when the subject is gone.
     source.plain = text::plain(&text::parse(&source.markdown), false);
-    source.warnings.extend(text::unused_links(&source.markdown));
+    source
+        .warnings
+        .extend(text::unused_links(&source.markdown, markdown));
     source
 }
 
@@ -283,9 +298,9 @@ fn without_subject(source: Source) -> Source {
     let (Some(subject), Some(rest)) = (subject(&line), rest) else {
         return source;
     };
-    lines.remove(i);
+    let removed = lines.remove(i);
     // In Markdown the subject can be a heading with a line of "=" or "-" below it.
-    if lines.get(i).is_some_and(|line| is_underline(line)) {
+    if !removed.starts_with('#') && lines.get(i).is_some_and(|line| is_underline(line)) {
         lines.remove(i);
     }
     Source {
@@ -297,7 +312,7 @@ fn without_subject(source: Source) -> Source {
 }
 
 fn is_underline(line: &str) -> bool {
-    let line = line.trim_end();
+    let line = line.trim();
     !line.is_empty() && (line.trim_matches('=').is_empty() || line.trim_matches('-').is_empty())
 }
 
@@ -419,15 +434,20 @@ mod tests {
     fn takes_a_subject_that_is_a_heading() {
         for text in [
             "# Subject: Hi\nDear",
-            "Subject: Hi\n===\nDear",
+            "Subject: Hi\n  ===\nDear",
             "Subject: Hi\n---\n\nDear",
         ] {
             let source = source("a.md", text).unwrap();
             assert_eq!(source.subject, "Hi");
             assert_eq!(source.markdown.trim(), "Dear");
         }
-        let source = source("a.txt", "Subject: Hi\n\n===\nDear").unwrap();
-        assert_eq!(source.plain, "===\nDear");
+        for (name, text) in [
+            ("a.txt", "Subject: Hi\n\n===\nDear"),
+            ("a.md", "# Subject: Hi\n===\nDear"),
+        ] {
+            let plain = source(name, text).unwrap().plain;
+            assert_eq!(text::words(&plain), ["===", "Dear"]);
+        }
     }
 
     #[test]
@@ -435,6 +455,8 @@ mod tests {
         let source = source("a.md", "Subject: Hi\n[Anna]: hello\n\nBye").unwrap();
         assert_eq!(source.plain, "Bye");
         assert_eq!(source.warnings.len(), 1);
+        let source = self::source("a.md", "Hi ![x][pic]\n\n[pic]: cookies.jpg").unwrap();
+        assert!(source.warnings.is_empty());
     }
 
     #[test]

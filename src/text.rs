@@ -87,14 +87,11 @@ impl Look {
 
     /// The English word, which picture titles use
     fn name(self) -> String {
-        match self {
-            Look::Small => "small".into(),
-            Look::Medium => "medium".into(),
-            Look::Full => "full".into(),
-            Look::Pixels(pixels) => pixels.to_string(),
-            Look::Centered => "centered".into(),
-            Look::Left => "left".into(),
+        if let Look::Pixels(pixels) = self {
+            return pixels.to_string();
         }
+        let words = LOOK_WORDS.iter().find(|(look, _)| *look == self);
+        words.map_or("", |(_, words)| words[0]).into()
     }
 }
 

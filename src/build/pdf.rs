@@ -5,7 +5,7 @@ use typst_layout::PagedDocument;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::{
-    config::{Font, Layout, Letter, Theme},
+    config::{Font, Layout, Letter, Slot, Theme},
     fonts::FONTS,
     images::Picture,
     text::{self, Block, Inline, Width},
@@ -142,29 +142,30 @@ fn source(
     file: &dyn Fn(&str) -> Option<usize>,
     size: f64,
 ) -> String {
-    let slot = |name: &str| {
+    let slot = |slot: Slot| {
         pictures.iter().find(|picture| {
-            letter.layout.slots().contains(&name) && picture.name.starts_with(&format!("{name}."))
+            letter.layout.slots().contains(&slot)
+                && picture.name.starts_with(&format!("{}.", slot.name()))
         })
     };
-    let alt = |name: &str| string(theme.images.get(name).map_or("", |slot| &slot.alt));
+    let alt = |slot: Slot| string(theme.images.get(slot).map_or("", |artwork| &artwork.alt));
     let height = |picture: &Picture| 210.0 * picture.height as f64 / picture.width as f64;
     let side = letter.layout == Layout::Side;
     let (left, right) = if side { (78, 20) } else { (26, 26) };
-    let background = slot("side").map_or("none".into(), |picture| {
+    let background = slot(Slot::Side).map_or("none".into(), |picture| {
         format!(
             "place(top + left, image({}, width: 62mm, height: 100%, fit: \"cover\", alt: {}))",
             string(&picture.name),
-            alt("side")
+            alt(Slot::Side)
         )
     });
-    let top = slot("top").map_or(String::new(), |picture| {
+    let top = slot(Slot::Top).map_or(String::new(), |picture| {
         let height = height(picture);
-        format!("#place(top + left, dx: -{left}mm, dy: -22mm, image({}, width: 210mm, alt: {}))\n#v({}mm)\n", string(&picture.name), alt("top"), (height - 22.0 + 11.0).max(0.0))
+        format!("#place(top + left, dx: -{left}mm, dy: -22mm, image({}, width: 210mm, alt: {}))\n#v({}mm)\n", string(&picture.name), alt(Slot::Top), (height - 22.0 + 11.0).max(0.0))
     });
     // The last picture stands at the lower edge of the last page.
-    let bottom = slot("bottom").map_or(String::new(), |picture| {
-        format!("#v(1fr)\n#block(breakable: false, above: 8mm, height: {}mm, width: 100%, place(top + left, dx: -{left}mm, image({}, width: 210mm, height: {}mm, alt: {})))\n", (height(picture) - 22.0).max(1.0), string(&picture.name), height(picture), alt("bottom"))
+    let bottom = slot(Slot::Bottom).map_or(String::new(), |picture| {
+        format!("#v(1fr)\n#block(breakable: false, above: 8mm, height: {}mm, width: 100%, place(top + left, dx: -{left}mm, image({}, width: 210mm, height: {}mm, alt: {})))\n", (height(picture) - 22.0).max(1.0), string(&picture.name), height(picture), alt(Slot::Bottom))
     });
     let font = match theme.font {
         Font::Serif => "Gelasio",
@@ -184,7 +185,7 @@ fn source(
         paper = theme.colors.paper,
         text = theme.colors.text,
         title = string(&letter.subject),
-        language = string(letter.language.get(..2).unwrap_or("en")),
+        language = string(letter.language.without_region()),
         body = Typst {
             pictures,
             file,

@@ -1,5 +1,9 @@
 //! Compares the finished letter with the original and looks for things that go wrong unnoticed.
-use crate::{config::Theme, fonts::FONTS, text::words};
+use crate::{
+    config::{Color, Theme},
+    fonts::FONTS,
+    text::words,
+};
 
 /// The places where the words differ, with a few words around them. Empty when nothing changed.
 pub fn changes(original: &str, now: &str) -> Vec<String> {
@@ -24,20 +28,20 @@ pub fn changes(original: &str, now: &str) -> Vec<String> {
         .collect()
 }
 
-fn light(color: &str) -> f64 {
-    let part = |i: usize| {
-        let value = u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0) as f64 / 255.0;
+fn light(color: &Color) -> f64 {
+    let [red, green, blue] = color.rgb().map(|part| {
+        let value = part as f64 / 255.0;
         if value <= 0.04045 {
             value / 12.92
         } else {
             ((value + 0.055) / 1.055).powf(2.4)
         }
-    };
-    0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5)
+    });
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
 /// How well a color can be read on another, from 1 to 21. Text needs 4.5.
-pub fn contrast(a: &str, b: &str) -> f64 {
+pub fn contrast(a: &Color, b: &Color) -> f64 {
     let (a, b) = (light(a), light(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -125,9 +129,14 @@ mod tests {
         assert_eq!(changes("a b", "a b c").len(), 1);
     }
 
+    fn between(a: &str, b: &str) -> f64 {
+        let color = |text: &str| Color::try_from(text.to_string()).unwrap();
+        contrast(&color(a), &color(b))
+    }
+
     #[test]
     fn knows_black_on_white() {
-        assert!((contrast("#000000", "#ffffff") - 21.0).abs() < 0.01);
+        assert!((between("#000000", "#ffffff") - 21.0).abs() < 0.01);
     }
 
     #[test]
@@ -175,7 +184,7 @@ mod tests {
                 "the heading color #959595 is hard to read on #ffffff: contrast 2.99, needs 3"
             ]
         );
-        assert!((contrast("#0a0b0c", "#ffffff") - 19.6).abs() < 0.1);
+        assert!((between("#0a0b0c", "#ffffff") - 19.6).abs() < 0.1);
     }
 
     #[test]

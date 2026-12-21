@@ -321,9 +321,14 @@ fn says_which_file_to_correct() {
 
     letter.set(
         "theme/theme.json",
-        json!({"colors": {"page": "red", "paper": "", "text": "", "heading": ""}}),
+        json!({"colors": {"page": "red", "paper": "#ffffff", "text": "#000000", "heading": "#000000"}}),
     );
-    check("the color \"page\" in theme.json is \"red\"");
+    check("job/theme/theme.json is not valid: the color \"red\" has to look like \"#1a2b3c\"");
+    letter.set("letter.json", json!({"language": "German"}));
+    check(
+        "job/letter.json is not valid: the language \"German\" has to be a code such as \"de\" or \"en-GB\"",
+    );
+    letter.set("letter.json", json!({"language": "de"}));
 
     letter.set("letter.json", json!({"outputs": []}));
     fs::remove_file(letter.path("theme/theme.json")).unwrap();

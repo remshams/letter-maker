@@ -2,7 +2,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 use crate::{
-    config::{Font, Layout, Letter, Theme},
+    config::{Font, Layout, Letter, Slot, Theme},
     images::Picture,
     text::{self, Block, Inline, Width},
 };
@@ -91,21 +91,21 @@ pub fn html(
     let side = letter.layout == Layout::Side;
     let padding = if side { 32 } else { 52 };
     let space = WIDTH - 2 * padding - if side { SIDE } else { 0 };
-    let slot = |name: &str| {
+    let slot = |slot: Slot| {
         pictures.iter().find(|picture| {
             picture
                 .name
                 .rsplit_once('.')
-                .is_some_and(|(stem, _)| stem == name)
+                .is_some_and(|(stem, _)| stem == slot.name())
         })
     };
-    let alt = |name: &str| {
+    let alt = |slot: Slot| {
         theme
             .images
-            .get(name)
-            .map_or(String::new(), |slot| escape(&slot.alt))
+            .get(slot)
+            .map_or(String::new(), |artwork| escape(&artwork.alt))
     };
-    let row = |name: &str| {
+    let row = |name: Slot| {
         slot(name).filter(|_| letter.layout.slots().contains(&name)).map_or(String::new(), |picture| {
             format!("<tr><td><img src=\"{}\" width=\"{WIDTH}\" alt=\"{}\" style=\"display:block; width:100%; max-width:{WIDTH}px; height:auto; border:0;\"></td></tr>\n", picture.name, alt(name))
         })
@@ -127,8 +127,8 @@ pub fn html(
             "<td class=\"gap\" width=\"{width}\" style=\"width:{width}px; font-size:1px;\">&nbsp;</td>"
         )
     };
-    let column = slot("side").filter(|_| side).map_or(String::new(), |picture| {
-        format!("<td class=\"side\" width=\"{SIDE}\" valign=\"top\" style=\"width:{SIDE}px;\"><img src=\"{}\" width=\"{SIDE}\" alt=\"{}\" style=\"display:block; width:{SIDE}px; height:auto; border:0;\"></td>", picture.name, alt("side"))
+    let column = slot(Slot::Side).filter(|_| side).map_or(String::new(), |picture| {
+        format!("<td class=\"side\" width=\"{SIDE}\" valign=\"top\" style=\"width:{SIDE}px;\"><img src=\"{}\" width=\"{SIDE}\" alt=\"{}\" style=\"display:block; width:{SIDE}px; height:auto; border:0;\"></td>", picture.name, alt(Slot::Side))
     });
     let line = |height: u32| {
         format!(
@@ -164,13 +164,13 @@ pub fn html(
 </body>
 </html>
 "#,
-        language = escape(&letter.language),
+        language = letter.language.as_str(),
         title = escape(&letter.subject),
         page = colors.page,
         paper = colors.paper,
         text = colors.text,
-        top = row("top"),
-        bottom = row("bottom"),
+        top = row(Slot::Top),
+        bottom = row(Slot::Bottom),
         above = line(30),
         below = line(36),
         gap = gap(padding),

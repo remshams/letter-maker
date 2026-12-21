@@ -13,7 +13,7 @@ use image::DynamicImage;
 
 use crate::{
     config,
-    config::{Letter, Output, Theme},
+    config::{Letter, Output, Slot, Theme},
     images::{self, Picture},
     text::{self, Block},
 };
@@ -147,9 +147,7 @@ fn theme(folder: &Path) -> Result<Theme> {
             folder.display()
         );
     }
-    let theme: Theme = config::read(&file)?;
-    theme.check()?;
-    Ok(theme)
+    config::read(&file)
 }
 
 impl Pictures {
@@ -160,8 +158,8 @@ impl Pictures {
             around: job.letter.layout.slots().len(),
             files: text::pictures(&job.blocks),
         };
-        for name in job.letter.layout.slots() {
-            pictures.add_around(job, name, warnings)?;
+        for slot in job.letter.layout.slots() {
+            pictures.add_around(job, *slot, warnings)?;
         }
         for (i, file) in pictures.files.clone().iter().enumerate() {
             let image = images::open(&job.folder.join(file), EMAIL)?;
@@ -173,24 +171,25 @@ impl Pictures {
         Ok(pictures)
     }
 
-    /// Adds the picture that the layout puts at `name`, such as "top".
-    fn add_around(&mut self, job: &Job, name: &str, warnings: &mut Vec<String>) -> Result<()> {
-        let slot = job.theme.images.get(name).with_context(|| {
+    /// Adds the artwork of a slot.
+    fn add_around(&mut self, job: &Job, slot: Slot, warnings: &mut Vec<String>) -> Result<()> {
+        let name = slot.name();
+        let artwork = job.theme.images.get(slot).with_context(|| {
             format!(
                 "the layout needs a picture \"{name}\", but theme.json has none under \"images\""
             )
         })?;
-        let (screen, paper) = if name == "side" {
+        let (screen, paper) = if slot == Slot::Side {
             (EMAIL_SIDE, PRINT_SIDE)
         } else {
             (EMAIL, PRINT)
         };
-        let image = images::open(&job.folder.join("theme").join(&slot.file), paper)?;
-        let image = images::flatten(&images::crop(image, slot), &job.theme.colors.paper);
+        let image = images::open(&job.folder.join("theme").join(&artwork.file), paper)?;
+        let image = images::flatten(&images::crop(image, artwork), &job.theme.colors.paper);
         if image.width() < screen / 2 {
             warnings.push(format!(
                 "the picture {} is only {} pixels wide and will look blurred",
-                slot.file,
+                artwork.file,
                 image.width()
             ));
         }
@@ -389,7 +388,7 @@ mod tests {
         let job = Job {
             folder: folder.path().into(),
             letter: serde_json::from_value(serde_json::json!({
-                "subject": "", "language": "", "outputs": [], "layout": layout
+                "subject": "", "language": "de", "outputs": [], "layout": layout
             }))
             .unwrap(),
             theme: serde_json::from_value(serde_json::json!({

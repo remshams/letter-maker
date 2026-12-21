@@ -2,6 +2,7 @@
 use anyhow::{Result, anyhow};
 use typst_as_lib::TypstEngine;
 use typst_layout::PagedDocument;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::{
     config::{Font, Layout, Letter, Theme},
@@ -50,18 +51,27 @@ fn string(text: &str) -> String {
 fn breakable(text: &str) -> String {
     let mut out = String::new();
     let mut length = 0;
-    for c in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let can_break = can_break(c, chars.peek());
         // An accent stays with its letter.
-        if length >= LONGEST && c.is_alphanumeric() {
+        if length >= LONGEST && !can_break && !is_combining_mark(c) {
             out.push('\u{200b}');
             length = 0;
         }
         out.push(c);
-        // Typst can already break here.
-        let ends = c.is_whitespace() || matches!(c, '/' | '-');
-        length = if ends { 0 } else { length + 1 };
+        length = if can_break { 0 } else { length + 1 };
     }
     out
+}
+
+/// True where Typst starts a new line on its own. It keeps numbers such as 12-34 together.
+fn can_break(c: char, next: Option<&char>) -> bool {
+    match c {
+        '\u{a0}' => false,
+        '/' | '-' => next.is_some_and(|next| next.is_alphabetic()),
+        _ => c.is_whitespace(),
+    }
 }
 
 struct Typst<'a> {
@@ -417,6 +427,12 @@ mod tests {
     fn breaks_only_very_long_words() {
         let word = "a".repeat(28);
         for (text, expected) in [
+            ("12-".repeat(10), "12-".repeat(9) + "1\u{200b}2-"),
+            (
+                "a\u{a0}".repeat(15),
+                "a\u{a0}".repeat(14) + "\u{200b}a\u{a0}",
+            ),
+            ("_".repeat(30), "_".repeat(28) + "\u{200b}__"),
             (
                 format!("{word} {word}/{word}-b"),
                 format!("{word} {word}/{word}-b"),

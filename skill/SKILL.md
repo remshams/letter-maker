@@ -19,7 +19,7 @@ You need the text file. Ask in one message for what is missing and suggest an an
 - **Style:** the occasion and the mood
 - **Pictures:** if there are any, whether each one goes into the letter or only shows the style they want
 
-If the user pastes the text into the chat, save it unchanged as a `.txt` file first.
+If the user pastes the text into the chat, save it unchanged as a `.txt` file first. A line like `# Title` becomes a heading, and a first line like `Subject: ...` or `Betreff: ...` becomes the email subject.
 
 ## 2. Import
 
@@ -27,14 +27,14 @@ If the user pastes the text into the chat, save it unchanged as a `.txt` file fi
 letter-maker import text.docx photo1.jpg photo2.jpg --job letters/spring-2027
 ```
 
-This makes a folder with:
+Run it from the user's working folder. Each letter needs a new `--job` folder. It then holds:
 
 - `input/`: the original. Never change it.
 - `content.md`: the text of the letter
 - `images/`: the pictures, also those from the Word file
 - `letter.json`: what to make
 
-Tell the user about every `WARNING`.
+Tell the user about every `WARNING`. In `.md` files, single line breaks become spaces. Add `\` where lines have to stay apart, for example in the closing.
 
 **Never change the words**, not even to fix a typo. Point out mistakes and ask. You may change formatting in `content.md`: headings with `#`, `**bold**`, `*italic*`, lists, and line breaks with `\` at the end of a line. `build` compares the words with the original and stops if they differ. Set `"allow_text_changes": true` only when the user asked for other words.
 
@@ -68,14 +68,14 @@ The theme is a `theme/` folder in the job folder. Start from the closest one in 
 
 - `page` is around the letter, `paper` is behind the text. `font` is `serif` or `sans`.
 - The layout decides which of `top`, `bottom` and `side` you need.
-- `ratio` crops a picture to width divided by height. `focus` is the point to keep, from `[0, 0]` top left to `[1, 1]` bottom right.
+- `ratio` and `focus` are optional. `ratio` crops a picture to width divided by height. `focus` is the point to keep, from `[0, 0]` top left to `[1, 1]` bottom right.
 - Good ratios: `top` 2.3 to 3, `bottom` 4 to 5, `side` 0.2 to 0.3.
 - `alt` describes the picture in the language of the letter.
 
 Pictures can come from three places:
 
 1. **The user's pictures.** Copy them into `theme/`. Look at each one before you choose `ratio` and `focus`, so that no face is cut off.
-2. **Your own SVG.** Draw at 1280 pixels wide for `top` and `bottom`, 400 by 1920 for `side`. Look at the themes in this skill for the level of detail. Let the lower edge of `top` fade into the `paper` color.
+2. **Your own SVG.** Draw `top` at 1280 by 480, `bottom` at 1280 by 280 and `side` at 400 by 1920. Shapes, gradients, opacity, transforms and clip paths work. Scripts and animation do not. Look at the themes in this skill for the level of detail. The lower edge of `top` should fade into the `paper` color, and the background of `bottom` should be the `paper` color.
 3. **An image tool**, if you have one.
 
 ## 5. Build and look
@@ -84,9 +84,9 @@ Pictures can come from three places:
 letter-maker build letters/spring-2027
 ```
 
-The files are in `output/`. If it stops with an `ERROR`, the message says what to change. Fix it and build again.
+The files are in `output/`. `letter.html` is made with every email as its preview. If it stops with an `ERROR`, the message says what to change. Fix it and build again.
 
-Then look at the result yourself, the PDF and `letter.html`, if you can open them. Check that faces are whole, the text is readable, and pictures and text fit together. Fix problems before you show it. Show the user the result and ask what to change.
+Then look at the result yourself, the PDF and `letter.html`, if you can open them. Most agents can read the PDF directly or turn it and the web page into pictures. Check that faces are whole, the text is readable, and pictures and text fit together. Fix problems before you show it. Show the user the result and ask what to change.
 
 ## 6. Hand over
 

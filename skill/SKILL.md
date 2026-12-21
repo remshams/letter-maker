@@ -17,9 +17,17 @@ You need the text file. Ask in one message for what is missing and suggest an an
 
 - **What to make:** email, PDF, web page, Markdown, or several of them
 - **Style:** the occasion and the mood
-- **Pictures:** if there are any, whether each one goes into the letter or only shows the style they want
+- **Pictures:** if there are any, whether each one goes into the letter or only shows the style they want. For a picture in the letter, tell the user that they can mark its place in the text, see below.
 
 If the user pastes the text into the chat, save it unchanged as a `.txt` file first. A line like `# Title` becomes a heading, and a first line like `Subject: ...` or `Betreff: ...` becomes the email subject.
+
+**Picture notes.** In Word, `.txt` and `.md` files, a line of its own marks where a picture goes:
+
+- `[Picture: cookies.jpg]` or `[Bild: cookies.jpg]` is about two thirds as wide as the text and centered.
+- `[Picture: cookies.jpg, small]` sets the size: `small`, `medium`, `full`, or a width up to 536.
+- `[Picture: cookies.jpg, small, left]` puts it on the left. Text does not flow around pictures.
+
+The German words `klein`, `mittel`, `groß`, `zentriert` and `links` work too. The file ending can be left out. In Word, the user can also just insert the picture. It keeps its place and size.
 
 ## 2. Import
 
@@ -34,11 +42,13 @@ Run it from the user's working folder. Each letter needs a new `--job` folder. I
 - `images/`: the pictures, also those from the Word file
 - `letter.json`: what to make
 
-Tell the user about every `WARNING`. In `.md` files, single line breaks become spaces. Add `\` where lines have to stay apart, for example in the closing.
+`import` replaces the picture notes with the pictures, so give it every picture that the text names. It marks the other pictures with "not in the text". If one belongs in the letter, ask the user where, and add it to `content.md`.
+
+Tell the user about every `WARNING`. If a named picture is missing, `build` stops until you add it or remove it from `content.md`. In `.md` files, single line breaks become spaces. Add `\` where lines have to stay apart, for example in the closing.
 
 **Never change the words**, not even to fix a typo. Point out mistakes and ask. You may change formatting in `content.md`: headings with `#`, `**bold**`, `*italic*`, lists, and line breaks with `\` at the end of a line. `build` compares the words with the original and stops if they differ. Set `"allow_text_changes": true` only when the user asked for other words.
 
-A picture inside the text looks like this. The number is its width in the email, at most 536: `![Signature of Anna](images/signature.png "170")`. Make sure that a picture with a clear background, such as a signature, can be seen on the `paper` color.
+A picture in `content.md` looks like this: `![Signature of Anna](images/signature.png "170")`. The quotes hold its size as in the notes, and `centered` if it stands in the middle, for example `"medium centered"`. Centering needs a paragraph of its own. Picture notes only work before the import. Write a description between the `[ ]` of every picture, in the language of the letter. Make sure that a picture with a clear background, such as a signature, can be seen on the `paper` color.
 
 ## 3. Fill in letter.json
 

@@ -169,14 +169,16 @@ impl FromStr for Color {
 
     fn from_str(text: &str) -> Result<Self, ()> {
         let digits = text.strip_prefix('#').ok_or(())?;
-        if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(());
-        }
-        let part = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).map_err(|_| ());
-        Ok(Color {
-            text: text.into(),
-            rgb: [part(0)?, part(2)?, part(4)?],
-        })
+        // from_str_radix alone would also take "+" or fewer digits.
+        let is_hex = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+        let value = u32::from_str_radix(digits, 16).map_err(|_| ())?;
+        let [_, red, green, blue] = value.to_be_bytes();
+        is_hex
+            .then(|| Color {
+                text: text.into(),
+                rgb: [red, green, blue],
+            })
+            .ok_or(())
     }
 }
 

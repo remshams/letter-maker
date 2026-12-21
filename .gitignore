@@ -1,3 +1,5 @@
 /target
 /dist
 /try
+# Global ignore files often hold build/. This folder is code.
+!/src/build/

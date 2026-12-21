@@ -147,3 +147,59 @@ impl Theme {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_defaults() {
+        let letter: Letter = serde_json::from_str(
+            r#"{"subject": "", "language": "de", "outputs": [], "layout": "top"}"#,
+        )
+        .unwrap();
+        assert_eq!(letter.max_pages, 1);
+        assert!(!letter.attach_pdf && !letter.allow_text_changes);
+        let slot: Slot = serde_json::from_str(r#"{"file": "a.png"}"#).unwrap();
+        assert_eq!((slot.focus, slot.ratio), ([0.5, 0.5], None));
+    }
+
+    #[test]
+    fn knows_the_pictures_of_a_layout() {
+        assert_eq!(Layout::Top.slots(), ["top"]);
+        assert_eq!(Layout::TopBottom.slots(), ["top", "bottom"]);
+        assert_eq!(Layout::Side.slots(), ["side"]);
+        let slots: Slots = serde_json::from_str(
+            r#"{"top": {"file": "t"}, "bottom": {"file": "b"}, "side": {"file": "s"}}"#,
+        )
+        .unwrap();
+        for (name, file) in [("top", "t"), ("bottom", "b"), ("side", "s")] {
+            assert_eq!(slots.get(name).unwrap().file, file);
+        }
+        assert!(Slots::default().get("top").is_none());
+    }
+
+    #[test]
+    fn accepts_only_colors_with_six_digits() {
+        let theme = |heading: &str| -> Theme {
+            serde_json::from_value(serde_json::json!({
+                "colors": {"page": "#000000", "paper": "#ffffff", "text": "#09afAF", "heading": heading},
+                "font": "sans"
+            }))
+            .unwrap()
+        };
+        assert!(theme("#1a2b3c").check().is_ok());
+        for color in [
+            "",
+            "#fff",
+            "#1a2b3c4d",
+            "1a2b3c4",
+            "#1a2b3g",
+            "#\u{fc}\u{fc}\u{fc}",
+        ] {
+            let error = theme(color).check().unwrap_err().to_string();
+            let start = format!("the color \"heading\" in theme.json is \"{color}\"");
+            assert!(error.starts_with(&start), "{error}");
+        }
+    }
+}

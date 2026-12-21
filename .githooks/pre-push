@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks every commit that is pushed. Git passes one line per branch: local name, commit, remote name, old commit.
+# Checks the last commit of each pushed branch. Git passes one line per branch: local name, commit, remote name, old commit.
 root=$(git rev-parse --show-toplevel) || exit 1
 # Git sets variables such as GIT_DIR here, which would point the checks at the wrong checkout.
 unset $(git rev-parse --local-env-vars)

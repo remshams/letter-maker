@@ -42,7 +42,7 @@ elif main=$(git -C "$root" merge-base "$commit" refs/remotes/origin/main 2>/dev/
     # Without -m1, because git would fail when grep stops reading early.
     base=$(git -C "$root" rev-list "$commit" "^$main" | grep -Fxf "$work/passed" | head -n 1 || true)
     base=${base:-$main}
-    git -C "$root" diff --src-prefix=a/ --dst-prefix=b/ "$base" "$commit" >"$diff"
+    git -C "$root" diff --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" "$commit" >"$diff"
     changed=(--in-diff "$diff")
 else
     echo "Mutation tests: skipped, there is no origin/main to compare with. Use --all to test every line."
@@ -63,10 +63,9 @@ copies=$((copies > count ? count : copies))
 # A copy is only useful while its built dependencies are the same.
 state=$(cat Cargo.toml Cargo.lock <(rustc -V) | git hash-object --stdin)
 cargo test --quiet --no-run
-echo "$state" >"$work/1.state"
 for ((i = 2; i <= copies; i++)); do
     if [ "$(cat "$work/$i.state" 2>/dev/null)" != "$state" ]; then
-        rm -rf "${work:?}/$i"
+        rm -rf "${work:?}/$i" "$work/$i.state"
         cp -Rp "$work/1" "$work/$i"
         echo "$state" >"$work/$i.state"
     fi

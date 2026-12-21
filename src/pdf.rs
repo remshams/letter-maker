@@ -34,7 +34,12 @@ pub struct Pdf {
 
 /// Text as a Typst string, so that nothing in it is read as code.
 fn string(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " "))
+    format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', " ")
+    )
 }
 
 struct Typst<'a> {
@@ -53,9 +58,15 @@ impl Typst<'_> {
                 Inline::Break => "#linebreak();".into(),
                 Inline::Strong(inner) => format!("#strong[{}];", self.inlines(inner)),
                 Inline::Emphasis(inner) => format!("#emph[{}];", self.inlines(inner)),
-                Inline::Link(url, inner) if !url.is_empty() => format!("#link({})[#underline[{}]];", string(url), self.inlines(inner)),
+                Inline::Link(url, inner) if !url.is_empty() => format!(
+                    "#link({})[#underline[{}]];",
+                    string(url),
+                    self.inlines(inner)
+                ),
                 Inline::Link(_, inner) => self.inlines(inner),
-                Inline::Image { file, alt, width, .. } => (self.file)(file).map_or(String::new(), |i| {
+                Inline::Image {
+                    file, alt, width, ..
+                } => (self.file)(file).map_or(String::new(), |i| {
                     let Picture { name, image } = &self.pictures[i];
                     // An email pixel is 0.75 points.
                     let width = match width.unwrap_or(Width::Pixels(image.width)) {
@@ -63,7 +74,11 @@ impl Typst<'_> {
                         Width::Share(share) => self.column * share,
                     };
                     let width = width.min(TALLEST * image.width as f64 / image.height as f64);
-                    format!("#box(image({}, width: {width}pt, alt: {}));", string(name), string(alt))
+                    format!(
+                        "#box(image({}, width: {width}pt, alt: {}));",
+                        string(name),
+                        string(alt)
+                    )
                 }),
             })
             .collect()
@@ -73,11 +88,18 @@ impl Typst<'_> {
         blocks
             .iter()
             .map(|block| match block {
-                Block::Heading(level, inner) => format!("#heading(level: {level})[{}]\n\n", self.inlines(inner)),
-                Block::Paragraph(inner) if text::centered(inner) => format!("#align(center)[{}]\n\n", self.inlines(inner)),
+                Block::Heading(level, inner) => {
+                    format!("#heading(level: {level})[{}]\n\n", self.inlines(inner))
+                }
+                Block::Paragraph(inner) if text::centered(inner) => {
+                    format!("#align(center)[{}]\n\n", self.inlines(inner))
+                }
                 Block::Paragraph(inner) => format!("#par[{}]\n\n", self.inlines(inner)),
                 Block::List { start, items } => {
-                    let items: Vec<String> = items.iter().map(|item| format!("[{}]", self.blocks(item))).collect();
+                    let items: Vec<String> = items
+                        .iter()
+                        .map(|item| format!("[{}]", self.blocks(item)))
+                        .collect();
                     match start {
                         Some(start) => format!("#enum(start: {start}, {})\n\n", items.join(", ")),
                         None => format!("#list({})\n\n", items.join(", ")),
@@ -90,13 +112,31 @@ impl Typst<'_> {
     }
 }
 
-fn source(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Picture], file: &dyn Fn(&str) -> Option<usize>, size: f64) -> String {
-    let slot = |name: &str| pictures.iter().find(|picture| letter.layout.slots().contains(&name) && picture.name.starts_with(&format!("{name}.")));
+fn source(
+    letter: &Letter,
+    theme: &Theme,
+    blocks: &[Block],
+    pictures: &[Picture],
+    file: &dyn Fn(&str) -> Option<usize>,
+    size: f64,
+) -> String {
+    let slot = |name: &str| {
+        pictures.iter().find(|picture| {
+            letter.layout.slots().contains(&name) && picture.name.starts_with(&format!("{name}."))
+        })
+    };
     let alt = |name: &str| string(theme.images.get(name).map_or("", |slot| &slot.alt));
-    let height = |picture: &Picture| 210.0 * picture.image.height as f64 / picture.image.width as f64;
+    let height =
+        |picture: &Picture| 210.0 * picture.image.height as f64 / picture.image.width as f64;
     let side = letter.layout == Layout::Side;
     let (left, right) = if side { (78, 20) } else { (26, 26) };
-    let background = slot("side").map_or("none".into(), |picture| format!("place(top + left, image({}, width: 62mm, height: 100%, fit: \"cover\", alt: {}))", string(&picture.name), alt("side")));
+    let background = slot("side").map_or("none".into(), |picture| {
+        format!(
+            "place(top + left, image({}, width: 62mm, height: 100%, fit: \"cover\", alt: {}))",
+            string(&picture.name),
+            alt("side")
+        )
+    });
     let top = slot("top").map_or(String::new(), |picture| {
         let height = height(picture);
         format!("#place(top + left, dx: -{left}mm, dy: -22mm, image({}, width: 210mm, alt: {}))\n#v({}mm)\n", string(&picture.name), alt("top"), (height - 22.0 + 11.0).max(0.0))
@@ -124,18 +164,36 @@ fn source(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Picture]
         text = theme.colors.text,
         title = string(&letter.subject),
         language = string(letter.language.get(..2).unwrap_or("en")),
-        body = Typst { pictures, file, column: (210 - left - right) as f64 / 25.4 * 72.0 }.blocks(blocks),
+        body = Typst {
+            pictures,
+            file,
+            column: (210 - left - right) as f64 / 25.4 * 72.0
+        }
+        .blocks(blocks),
     )
 }
 
-pub fn make(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Picture], file: &dyn Fn(&str) -> Option<usize>) -> Result<Pdf> {
+pub fn make(
+    letter: &Letter,
+    theme: &Theme,
+    blocks: &[Block],
+    pictures: &[Picture],
+    file: &dyn Fn(&str) -> Option<usize>,
+) -> Result<Pdf> {
     let compile = |size: f64| -> Result<(PagedDocument, usize)> {
         let engine = TypstEngine::builder()
             .main_file(source(letter, theme, blocks, pictures, file, size))
             .fonts(FONTS)
-            .with_static_file_resolver(pictures.iter().map(|picture| (picture.name.as_str(), picture.image.bytes.clone())))
+            .with_static_file_resolver(
+                pictures
+                    .iter()
+                    .map(|picture| (picture.name.as_str(), picture.image.bytes.clone())),
+            )
             .build();
-        let document: PagedDocument = engine.compile().output.map_err(|error| anyhow!("cannot make the PDF: {error}"))?;
+        let document: PagedDocument = engine
+            .compile()
+            .output
+            .map_err(|error| anyhow!("cannot make the PDF: {error}"))?;
         let pages = document.pages().len();
         Ok((document, pages))
     };
@@ -150,6 +208,7 @@ pub fn make(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Pictur
         size = NORMAL;
         (document, pages) = compile(size)?;
     }
-    let bytes = typst_pdf::pdf(&document, &Default::default()).map_err(|error| anyhow!("cannot write the PDF: {error:?}"))?;
+    let bytes = typst_pdf::pdf(&document, &Default::default())
+        .map_err(|error| anyhow!("cannot write the PDF: {error:?}"))?;
     Ok(Pdf { bytes, pages, size })
 }

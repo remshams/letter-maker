@@ -8,7 +8,11 @@ pub fn changes(original: &str, now: &str) -> Vec<String> {
     let mut table = vec![vec![0u32; b.len() + 1]; a.len() + 1];
     for i in (0..a.len()).rev() {
         for j in (0..b.len()).rev() {
-            table[i][j] = if a[i] == b[j] { table[i + 1][j + 1] + 1 } else { table[i + 1][j].max(table[i][j + 1]) };
+            table[i][j] = if a[i] == b[j] {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
         }
     }
     let (mut i, mut j, mut out) = (0, 0, Vec::new());
@@ -19,11 +23,23 @@ pub fn changes(original: &str, now: &str) -> Vec<String> {
         }
         let (from_a, from_b) = (i, j);
         while (i < a.len() || j < b.len()) && !(i < a.len() && j < b.len() && a[i] == b[j]) {
-            if j >= b.len() || (i < a.len() && table[i + 1][j] >= table[i][j + 1]) { i += 1 } else { j += 1 }
+            if j >= b.len() || (i < a.len() && table[i + 1][j] >= table[i][j + 1]) {
+                i += 1
+            } else {
+                j += 1
+            }
         }
         let before = a[from_a.saturating_sub(3)..from_a].join(" ");
-        let place = if before.is_empty() { "at the start".into() } else { format!("after \"{before}\"") };
-        out.push(format!("{place}: original \"{}\", now \"{}\"", a[from_a..i].join(" "), b[from_b..j].join(" ")));
+        let place = if before.is_empty() {
+            "at the start".into()
+        } else {
+            format!("after \"{before}\"")
+        };
+        out.push(format!(
+            "{place}: original \"{}\", now \"{}\"",
+            a[from_a..i].join(" "),
+            b[from_b..j].join(" ")
+        ));
     }
     out
 }
@@ -31,7 +47,11 @@ pub fn changes(original: &str, now: &str) -> Vec<String> {
 fn light(color: &str) -> f64 {
     let part = |i: usize| {
         let value = u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0) as f64 / 255.0;
-        if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
     };
     0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5)
 }
@@ -44,11 +64,20 @@ pub fn contrast(a: &str, b: &str) -> f64 {
 
 pub fn unreadable(theme: &Theme) -> Vec<String> {
     let colors = &theme.colors;
-    [("text", &colors.text, 4.5), ("heading", &colors.heading, 3.0)]
-        .into_iter()
-        .filter(|(_, color, least)| contrast(color, &colors.paper) < *least)
-        .map(|(name, color, least)| format!("the {name} color {color} is hard to read on {}: contrast {:.1}, needs {least}", colors.paper, contrast(color, &colors.paper)))
-        .collect()
+    [
+        ("text", &colors.text, 4.5),
+        ("heading", &colors.heading, 3.0),
+    ]
+    .into_iter()
+    .filter(|(_, color, least)| contrast(color, &colors.paper) < *least)
+    .map(|(name, color, least)| {
+        format!(
+            "the {name} color {color} is hard to read on {}: contrast {:.1}, needs {least}",
+            colors.paper,
+            contrast(color, &colors.paper)
+        )
+    })
+    .collect()
 }
 
 /// Characters that the PDF would show as empty boxes, such as emojis.
@@ -60,7 +89,16 @@ pub fn missing_letters(text: &str) -> Vec<char> {
     let mut missing: Vec<char> = text
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control())
-        .filter(|c| !ids.iter().any(|id| fonts.with_face_data(*id, |data, index| ttf_parser::Face::parse(data, index).is_ok_and(|face| face.glyph_index(*c).is_some())).unwrap_or(false)))
+        .filter(|c| {
+            !ids.iter().any(|id| {
+                fonts
+                    .with_face_data(*id, |data, index| {
+                        ttf_parser::Face::parse(data, index)
+                            .is_ok_and(|face| face.glyph_index(*c).is_some())
+                    })
+                    .unwrap_or(false)
+            })
+        })
         .collect();
     missing.sort();
     missing.dedup();
@@ -74,7 +112,10 @@ mod tests {
     #[test]
     fn finds_a_changed_word() {
         assert!(changes("Wir danken  Ihnen\nsehr", "Wir danken Ihnen sehr").is_empty());
-        assert_eq!(changes("Wir danken Ihnen sehr", "Wir danken Euch sehr"), ["after \"Wir danken\": original \"Ihnen\", now \"Euch\""]);
+        assert_eq!(
+            changes("Wir danken Ihnen sehr", "Wir danken Euch sehr"),
+            ["after \"Wir danken\": original \"Ihnen\", now \"Euch\""]
+        );
         assert_eq!(changes("a b", "a b c").len(), 1);
     }
 

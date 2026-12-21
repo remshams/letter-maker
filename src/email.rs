@@ -17,7 +17,10 @@ pub struct Picture {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// `pictures` holds the slots ("top.jpg") and the pictures in the text, which `file` maps from their path in the Markdown.
@@ -83,13 +86,31 @@ impl Html<'_> {
     }
 }
 
-pub fn html(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Picture], file: &dyn Fn(&str) -> Option<usize>) -> String {
+pub fn html(
+    letter: &Letter,
+    theme: &Theme,
+    blocks: &[Block],
+    pictures: &[Picture],
+    file: &dyn Fn(&str) -> Option<usize>,
+) -> String {
     let colors = &theme.colors;
     let side = letter.layout == Layout::Side;
     let padding = if side { 32 } else { 52 };
     let space = WIDTH - 2 * padding - if side { SIDE } else { 0 };
-    let slot = |name: &str| pictures.iter().find(|picture| picture.name.rsplit_once('.').is_some_and(|(stem, _)| stem == name));
-    let alt = |name: &str| theme.images.get(name).map_or(String::new(), |slot| escape(&slot.alt));
+    let slot = |name: &str| {
+        pictures.iter().find(|picture| {
+            picture
+                .name
+                .rsplit_once('.')
+                .is_some_and(|(stem, _)| stem == name)
+        })
+    };
+    let alt = |name: &str| {
+        theme
+            .images
+            .get(name)
+            .map_or(String::new(), |slot| escape(&slot.alt))
+    };
     let row = |name: &str| {
         slot(name).filter(|_| letter.layout.slots().contains(&name)).map_or(String::new(), |picture| {
             format!("<tr><td><img src=\"{}\" width=\"{WIDTH}\" alt=\"{}\" style=\"display:block; width:100%; max-width:{WIDTH}px; height:auto; border:0;\"></td></tr>\n", picture.name, alt(name))
@@ -99,13 +120,27 @@ pub fn html(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Pictur
         Font::Serif => "Georgia,'Times New Roman',serif",
         Font::Sans => "Arial,Helvetica,sans-serif",
     };
-    let body = Html { theme, pictures, file, space }.blocks(blocks, 18);
+    let body = Html {
+        theme,
+        pictures,
+        file,
+        space,
+    }
+    .blocks(blocks, 18);
     // Outlook can ignore a padding on a table cell, but not an empty cell.
-    let gap = |width: u32| format!("<td class=\"gap\" width=\"{width}\" style=\"width:{width}px; font-size:1px;\">&nbsp;</td>");
+    let gap = |width: u32| {
+        format!(
+            "<td class=\"gap\" width=\"{width}\" style=\"width:{width}px; font-size:1px;\">&nbsp;</td>"
+        )
+    };
     let column = slot("side").filter(|_| side).map_or(String::new(), |picture| {
         format!("<td class=\"side\" width=\"{SIDE}\" valign=\"top\" style=\"width:{SIDE}px;\"><img src=\"{}\" width=\"{SIDE}\" alt=\"{}\" style=\"display:block; width:{SIDE}px; height:auto; border:0;\"></td>", picture.name, alt("side"))
     });
-    let line = |height: u32| format!("<tr><td height=\"{height}\" style=\"height:{height}px; font-size:1px; line-height:{height}px;\">&nbsp;</td></tr>");
+    let line = |height: u32| {
+        format!(
+            "<tr><td height=\"{height}\" style=\"height:{height}px; font-size:1px; line-height:{height}px;\">&nbsp;</td></tr>"
+        )
+    };
     format!(
         r#"<!doctype html>
 <html lang="{language}">
@@ -151,13 +186,24 @@ pub fn html(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Pictur
 /// The HTML with the pictures inside, which opens in any browser.
 pub fn standalone(html: &str, pictures: &[Picture]) -> String {
     pictures.iter().fold(html.to_string(), |html, picture| {
-        html.replace(&format!("src=\"{}\"", picture.name), &format!("src=\"data:{};base64,{}\"", picture.image.mime(), STANDARD.encode(&picture.image.bytes)))
+        html.replace(
+            &format!("src=\"{}\"", picture.name),
+            &format!(
+                "src=\"data:{};base64,{}\"",
+                picture.image.mime(),
+                STANDARD.encode(&picture.image.bytes)
+            ),
+        )
     })
 }
 
 fn wrapped(bytes: &[u8]) -> String {
     let text = STANDARD.encode(bytes);
-    text.as_bytes().chunks(76).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>().join("\r\n")
+    text.as_bytes()
+        .chunks(76)
+        .map(|line| std::str::from_utf8(line).unwrap())
+        .collect::<Vec<_>>()
+        .join("\r\n")
 }
 
 /// Words with umlauts have to be encoded. Each piece may have at most 75 characters.
@@ -166,29 +212,90 @@ fn header(text: &str) -> String {
         return text.into();
     }
     let clean: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
-    clean.chunks(10).map(|part| format!("=?UTF-8?B?{}?=", STANDARD.encode(part.iter().collect::<String>()))).collect::<Vec<_>>().join("\r\n ")
+    clean
+        .chunks(10)
+        .map(|part| {
+            format!(
+                "=?UTF-8?B?{}?=",
+                STANDARD.encode(part.iter().collect::<String>())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n ")
 }
 
 /// A mail without sender and date. Outlook opens it as a draft because of `X-Unsent`.
-pub fn draft(subject: &str, html: &str, plain: &str, pictures: &[Picture], pdf: Option<(&str, &[u8])>) -> String {
-    let used: Vec<&Picture> = pictures.iter().filter(|picture| html.contains(&format!("src=\"{}\"", picture.name))).collect();
-    let html = used.iter().fold(html.to_string(), |html, picture| html.replace(&format!("src=\"{}\"", picture.name), &format!("src=\"cid:{}@letter-maker\"", picture.name)));
-    let part = |headers: &str, bytes: &[u8]| format!("{headers}\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", wrapped(bytes));
-    let multipart = |kind: &str, boundary: &str, parts: &[String]| {
-        let parts: String = parts.iter().map(|part| format!("--{boundary}\r\n{part}")).collect();
-        format!("Content-Type: multipart/{kind}; boundary=\"{boundary}\"\r\n\r\n{parts}--{boundary}--\r\n")
+pub fn draft(
+    subject: &str,
+    html: &str,
+    plain: &str,
+    pictures: &[Picture],
+    pdf: Option<(&str, &[u8])>,
+) -> String {
+    let used: Vec<&Picture> = pictures
+        .iter()
+        .filter(|picture| html.contains(&format!("src=\"{}\"", picture.name)))
+        .collect();
+    let html = used.iter().fold(html.to_string(), |html, picture| {
+        html.replace(
+            &format!("src=\"{}\"", picture.name),
+            &format!("src=\"cid:{}@letter-maker\"", picture.name),
+        )
+    });
+    let part = |headers: &str, bytes: &[u8]| {
+        format!(
+            "{headers}\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n",
+            wrapped(bytes)
+        )
     };
-    let mut related = vec![part("Content-Type: text/html; charset=utf-8", html.as_bytes())];
+    let multipart = |kind: &str, boundary: &str, parts: &[String]| {
+        let parts: String = parts
+            .iter()
+            .map(|part| format!("--{boundary}\r\n{part}"))
+            .collect();
+        format!(
+            "Content-Type: multipart/{kind}; boundary=\"{boundary}\"\r\n\r\n{parts}--{boundary}--\r\n"
+        )
+    };
+    let mut related = vec![part(
+        "Content-Type: text/html; charset=utf-8",
+        html.as_bytes(),
+    )];
     related.extend(used.iter().map(|Picture { name, image }| {
         part(&format!("Content-Type: {}; name=\"{name}\"\r\nContent-ID: <{name}@letter-maker>\r\nContent-Disposition: inline; filename=\"{name}\"", image.mime()), &image.bytes)
     }));
     let mut body = multipart(
         "alternative",
         "letter-maker-text",
-        &[part("Content-Type: text/plain; charset=utf-8", plain.replace('\n', "\r\n").as_bytes()), multipart("related; type=\"text/html\"", "letter-maker-pictures", &related)],
+        &[
+            part(
+                "Content-Type: text/plain; charset=utf-8",
+                plain.replace('\n', "\r\n").as_bytes(),
+            ),
+            multipart(
+                "related; type=\"text/html\"",
+                "letter-maker-pictures",
+                &related,
+            ),
+        ],
     );
     if let Some((name, bytes)) = pdf {
-        body = multipart("mixed", "letter-maker-files", &[body, part(&format!("Content-Type: application/pdf; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\""), bytes)]);
+        body = multipart(
+            "mixed",
+            "letter-maker-files",
+            &[
+                body,
+                part(
+                    &format!(
+                        "Content-Type: application/pdf; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\""
+                    ),
+                    bytes,
+                ),
+            ],
+        );
     }
-    format!("X-Unsent: 1\r\nSubject: {}\r\nMIME-Version: 1.0\r\n{body}", header(subject))
+    format!(
+        "X-Unsent: 1\r\nSubject: {}\r\nMIME-Version: 1.0\r\n{body}",
+        header(subject)
+    )
 }

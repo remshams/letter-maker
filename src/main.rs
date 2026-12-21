@@ -14,7 +14,10 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(version, about = "Turns a text and pictures into an email, a PDF or Markdown")]
+#[command(
+    version,
+    about = "Turns a text and pictures into an email, a PDF or Markdown"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

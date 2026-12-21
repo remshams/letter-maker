@@ -18,14 +18,22 @@ pub enum Inline {
     Emphasis(Vec<Inline>),
     Link(String, Vec<Inline>),
     /// The look comes from the title: `![Signature](images/name.png "170")` or `"medium centered"`
-    Image { file: String, alt: String, width: Option<Width>, centered: bool },
+    Image {
+        file: String,
+        alt: String,
+        width: Option<Width>,
+        centered: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
     Heading(u8, Vec<Inline>),
     Paragraph(Vec<Inline>),
-    List { start: Option<u64>, items: Vec<Vec<Block>> },
+    List {
+        start: Option<u64>,
+        items: Vec<Vec<Block>>,
+    },
     Quote(Vec<Block>),
     Rule,
 }
@@ -48,14 +56,25 @@ fn look_word(word: &str) -> Option<String> {
         "full" | "large" | "voll" | "groß" => "full",
         "centered" | "centred" | "center" | "zentriert" | "mitte" => "centered",
         "left" | "links" => "left",
-        _ => return word.parse::<u32>().ok().filter(|width| *width > 0).map(|width| width.to_string()),
+        _ => {
+            return word
+                .parse::<u32>()
+                .ok()
+                .filter(|width| *width > 0)
+                .map(|width| width.to_string());
+        }
     };
     Some(name.into())
 }
 
 /// Width and position from a picture title. Any other title is only a title.
 fn look(title: &str) -> (Option<Width>, bool) {
-    let Some(words) = title.split([' ', ',']).filter(|word| !word.is_empty()).map(look_word).collect::<Option<Vec<_>>>() else {
+    let Some(words) = title
+        .split([' ', ','])
+        .filter(|word| !word.is_empty())
+        .map(look_word)
+        .collect::<Option<Vec<_>>>()
+    else {
         return (None, false);
     };
     let width = words.iter().find_map(|word| match word.as_str() {
@@ -69,9 +88,16 @@ fn look(title: &str) -> (Option<Width>, bool) {
 
 /// The file and the comma-separated words behind it, if the line is a picture note like `[Picture: cookies.jpg, small]`
 fn note(line: &str) -> Option<&str> {
-    let (label, rest) = line.trim().strip_prefix('[')?.strip_suffix(']')?.split_once(':')?;
+    let (label, rest) = line
+        .trim()
+        .strip_prefix('[')?
+        .strip_suffix(']')?
+        .split_once(':')?;
     let rest = rest.trim();
-    (matches!(label.trim().to_lowercase().as_str(), "picture" | "bild") && !rest.is_empty() && !rest.starts_with(',')).then_some(rest)
+    (matches!(label.trim().to_lowercase().as_str(), "picture" | "bild")
+        && !rest.is_empty()
+        && !rest.starts_with(','))
+    .then_some(rest)
 }
 
 pub fn is_note(line: &str) -> bool {
@@ -92,10 +118,22 @@ fn split_note<'a>(rest: &'a str, names: &[String]) -> (&'a str, Vec<&'a str>) {
     let clean = |file: &'a str| file.trim().trim_matches(['"', '„', '“', '”']);
     let is_file = |file: &str| {
         let name = file.to_lowercase();
-        [".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".heic", ".heif"].iter().any(|ending| name.ends_with(ending))
+        [
+            ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".heic", ".heif",
+        ]
+        .iter()
+        .any(|ending| name.ends_with(ending))
     };
-    let known = |part: &str| part.split_whitespace().all(|word| look_word(word).is_some());
-    let cuts: Vec<(&str, &str)> = std::iter::once((rest, "")).chain(rest.rmatch_indices(',').map(|(i, _)| (&rest[..i], &rest[i + 1..]))).collect();
+    let known = |part: &str| {
+        part.split_whitespace()
+            .all(|word| look_word(word).is_some())
+    };
+    let cuts: Vec<(&str, &str)> = std::iter::once((rest, ""))
+        .chain(
+            rest.rmatch_indices(',')
+                .map(|(i, _)| (&rest[..i], &rest[i + 1..])),
+        )
+        .collect();
     let (file, words) = cuts
         .iter()
         .find(|(file, _)| supplied(clean(file), names).is_some())
@@ -103,7 +141,13 @@ fn split_note<'a>(rest: &'a str, names: &[String]) -> (&'a str, Vec<&'a str>) {
         // Without a file ending, only words that are known are not part of the name.
         .or_else(|| cuts.iter().rfind(|(_, words)| words.split(',').all(known)))
         .unwrap_or(&cuts[0]);
-    (clean(file), words.split([' ', ',']).filter(|word| !word.is_empty()).collect())
+    (
+        clean(file),
+        words
+            .split([' ', ','])
+            .filter(|word| !word.is_empty())
+            .collect(),
+    )
 }
 
 /// The supplied picture that a text means. The letter may differ in upper case, the folder or a missing file ending.
@@ -112,15 +156,27 @@ fn supplied<'a>(file: &str, names: &'a [String]) -> Option<&'a String> {
     let same = |name: &str| name.nfc().collect::<String>().to_lowercase();
     let wanted = same(file.rsplit(['/', '\\']).next().unwrap_or(file));
     names.iter().find(|name| same(name) == wanted).or_else(|| {
-        let mut found = names.iter().filter(|name| same(name).rsplit_once('.').is_some_and(|(stem, _)| stem == wanted));
+        let mut found = names.iter().filter(|name| {
+            same(name)
+                .rsplit_once('.')
+                .is_some_and(|(stem, _)| stem == wanted)
+        });
         found.next().filter(|_| found.next().is_none())
     })
 }
 
 /// A picture as Markdown
 pub fn picture(file: &str, alt: &str, title: &str) -> String {
-    let file = if file.contains([' ', '(', ')']) { format!("<{file}>") } else { file.into() };
-    let title = if title.is_empty() { String::new() } else { format!(" \"{}\"", title.replace('"', "\\\"")) };
+    let file = if file.contains([' ', '(', ')']) {
+        format!("<{file}>")
+    } else {
+        file.into()
+    };
+    let title = if title.is_empty() {
+        String::new()
+    } else {
+        format!(" \"{}\"", title.replace('"', "\\\""))
+    };
     format!("![{}]({file}{title})", escape(alt).replace('\n', " "))
 }
 
@@ -128,10 +184,19 @@ pub fn picture(file: &str, alt: &str, title: &str) -> String {
 /// A picture that was not supplied keeps its name, so that `build` stops there.
 pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) -> Option<String> {
     let (file, words) = split_note(note(line)?, names);
-    let (known, unknown): (Vec<_>, Vec<_>) = words.into_iter().partition(|word| look_word(word).is_some());
+    let (known, unknown): (Vec<_>, Vec<_>) = words
+        .into_iter()
+        .partition(|word| look_word(word).is_some());
     let known: Vec<String> = known.into_iter().filter_map(look_word).collect();
-    let size = known.iter().find(|word| !matches!(word.as_str(), "centered" | "left")).map_or("medium", |word| word);
-    let position = if known.iter().any(|word| word == "left") { "" } else { " centered" };
+    let size = known
+        .iter()
+        .find(|word| !matches!(word.as_str(), "centered" | "left"))
+        .map_or("medium", |word| word);
+    let position = if known.iter().any(|word| word == "left") {
+        ""
+    } else {
+        " centered"
+    };
     let title = format!("{size}{position}");
     if !unknown.is_empty() {
         warnings.push(format!(
@@ -140,7 +205,10 @@ pub fn note_picture(line: &str, names: &[String], warnings: &mut Vec<String>) ->
             unknown.join(" ")
         ));
     }
-    let name = supplied(file, names).map_or_else(|| file.rsplit(['/', '\\']).next().unwrap_or(file), |name| name);
+    let name = supplied(file, names).map_or_else(
+        || file.rsplit(['/', '\\']).next().unwrap_or(file),
+        |name| name,
+    );
     Some(picture(&format!("images/{name}"), "", &title))
 }
 
@@ -165,7 +233,12 @@ pub fn place_pictures(markdown: &str, names: &[String], warnings: &mut Vec<Strin
     let text = out.clone();
     let mut events = parser(&text).into_offset_iter();
     while let Some((event, range)) = events.next() {
-        let Event::Start(Tag::Image { dest_url, title, .. }) = event else { continue };
+        let Event::Start(Tag::Image {
+            dest_url, title, ..
+        }) = event
+        else {
+            continue;
+        };
         let mut alt = String::new();
         for (event, _) in events.by_ref() {
             match event {
@@ -191,7 +264,9 @@ pub fn centered(inlines: &[Inline]) -> bool {
         Inline::Image { .. } | Inline::Break => true,
         Inline::Text(text) => text.trim().is_empty(),
         _ => false,
-    }) && inlines.iter().any(|inline| matches!(inline, Inline::Image { centered: true, .. }))
+    }) && inlines
+        .iter()
+        .any(|inline| matches!(inline, Inline::Image { centered: true, .. }))
 }
 
 type Events<'a> = std::iter::Peekable<std::vec::IntoIter<Event<'a>>>;
@@ -257,20 +332,33 @@ fn inlines(events: &mut Events) -> Vec<Inline> {
                 events.next();
                 break;
             }
-            Event::Start(Tag::List(_) | Tag::Paragraph | Tag::BlockQuote(_) | Tag::Heading { .. }) => break,
+            Event::Start(
+                Tag::List(_) | Tag::Paragraph | Tag::BlockQuote(_) | Tag::Heading { .. },
+            ) => break,
             _ => {}
         }
         match events.next().unwrap() {
-            Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => push_text(&mut out, &text),
+            Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                push_text(&mut out, &text)
+            }
             Event::SoftBreak => push_text(&mut out, " "),
             Event::HardBreak => out.push(Inline::Break),
             Event::Start(Tag::Strong) => out.push(Inline::Strong(inlines(events))),
             Event::Start(Tag::Emphasis) => out.push(Inline::Emphasis(inlines(events))),
-            Event::Start(Tag::Link { dest_url, .. }) => out.push(Inline::Link(dest_url.to_string(), inlines(events))),
-            Event::Start(Tag::Image { dest_url, title, .. }) => {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                out.push(Inline::Link(dest_url.to_string(), inlines(events)))
+            }
+            Event::Start(Tag::Image {
+                dest_url, title, ..
+            }) => {
                 let alt = plain_inlines(&inlines(events));
                 let (width, centered) = look(&title);
-                out.push(Inline::Image { file: dest_url.to_string(), alt, width, centered });
+                out.push(Inline::Image {
+                    file: dest_url.to_string(),
+                    alt,
+                    width,
+                    centered,
+                });
             }
             Event::Start(_) => out.extend(inlines(events)),
             _ => {}
@@ -354,7 +442,9 @@ pub fn pictures(blocks: &[Block]) -> Vec<String> {
         for item in inlines {
             match item {
                 Inline::Image { file, .. } => out.push(file.clone()),
-                Inline::Strong(inner) | Inline::Emphasis(inner) | Inline::Link(_, inner) => inline(inner, out),
+                Inline::Strong(inner) | Inline::Emphasis(inner) | Inline::Link(_, inner) => {
+                    inline(inner, out)
+                }
                 _ => {}
             }
         }
@@ -376,13 +466,19 @@ pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        let entity = c == '&' && chars.peek().is_some_and(|next| next.is_alphanumeric() || *next == '#');
+        let entity = c == '&'
+            && chars
+                .peek()
+                .is_some_and(|next| next.is_alphanumeric() || *next == '#');
         if entity || matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<') {
             out.push('\\');
         }
         out.push(c);
     }
-    out.split('\n').map(escape_line).collect::<Vec<_>>().join("\n")
+    out.split('\n')
+        .map(escape_line)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn escape_line(line: &str) -> String {
@@ -391,7 +487,11 @@ fn escape_line(line: &str) -> String {
     if digits > 0 && line[digits..].starts_with(['.', ')']) {
         return format!("{}\\{}", &line[..digits], &line[digits..]);
     }
-    if line.starts_with(['#', '-', '+', '>', '=', '~']) { format!("\\{line}") } else { line.to_string() }
+    if line.starts_with(['#', '-', '+', '>', '=', '~']) {
+        format!("\\{line}")
+    } else {
+        line.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -400,7 +500,16 @@ mod tests {
 
     #[test]
     fn escaped_text_reads_back_unchanged() {
-        for text in ["1. Advent", "- ein Strich", "5 * 3 < 20 & [x] _y_", "# kein Titel", "a\\b", "2024) x", "===", "&amp;"] {
+        for text in [
+            "1. Advent",
+            "- ein Strich",
+            "5 * 3 < 20 & [x] _y_",
+            "# kein Titel",
+            "a\\b",
+            "2024) x",
+            "===",
+            "&amp;",
+        ] {
             assert_eq!(plain(&parse(&escape(text)), false), text);
         }
     }
@@ -409,14 +518,19 @@ mod tests {
     fn reads_lists_inside_lists() {
         let blocks = parse("- one\n  - two\n- three\n\nend **bold**");
         assert_eq!(plain(&blocks, true), "- one\n- two\n- three\n\nend bold");
-        let Block::List { items, .. } = &blocks[0] else { panic!() };
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!()
+        };
         assert_eq!(items.len(), 2);
         assert!(matches!(items[0][1], Block::List { .. }));
     }
 
     #[test]
     fn reads_a_picture_with_a_width() {
-        assert_eq!(pictures(&parse("![Name](images/a.png \"170\")")), ["images/a.png"]);
+        assert_eq!(
+            pictures(&parse("![Name](images/a.png \"170\")")),
+            ["images/a.png"]
+        );
         assert_eq!(look("170"), (Some(Width::Pixels(170)), false));
         assert_eq!(look("full centered"), (Some(Width::Share(1.0)), true));
         assert_eq!(look("My small dog"), (None, false));
@@ -427,20 +541,50 @@ mod tests {
         let names = ["cookies.jpg", "Anna, Paul.jpg"].map(String::from);
         let read = |line| {
             let mut warnings = Vec::new();
-            (note_picture(line, &names, &mut warnings).unwrap_or_default(), warnings.len())
+            (
+                note_picture(line, &names, &mut warnings).unwrap_or_default(),
+                warnings.len(),
+            )
         };
         let is = |file: &str, title: &str, warnings| (picture(file, "", title), warnings);
-        assert_eq!(read("[Picture: cookies.jpg]"), is("images/cookies.jpg", "medium centered", 0));
-        assert_eq!(read("[Picture: cookies, 380]"), is("images/cookies.jpg", "380 centered", 0));
-        assert_eq!(read(" [bild: Anna, Paul.jpg, klein, links] "), is("images/Anna, Paul.jpg", "small", 0));
-        assert_eq!(read("[Bild: Anna, Paul]"), is("images/Anna, Paul.jpg", "medium centered", 0));
+        assert_eq!(
+            read("[Picture: cookies.jpg]"),
+            is("images/cookies.jpg", "medium centered", 0)
+        );
+        assert_eq!(
+            read("[Picture: cookies, 380]"),
+            is("images/cookies.jpg", "380 centered", 0)
+        );
+        assert_eq!(
+            read(" [bild: Anna, Paul.jpg, klein, links] "),
+            is("images/Anna, Paul.jpg", "small", 0)
+        );
+        assert_eq!(
+            read("[Bild: Anna, Paul]"),
+            is("images/Anna, Paul.jpg", "medium centered", 0)
+        );
         // Not supplied
-        assert_eq!(read("[Picture: one, two.jpg, small]"), is("images/one, two.jpg", "small centered", 0));
-        assert_eq!(read("[Picture: one, two, small]"), is("images/one, two", "small centered", 0));
+        assert_eq!(
+            read("[Picture: one, two.jpg, small]"),
+            is("images/one, two.jpg", "small centered", 0)
+        );
+        assert_eq!(
+            read("[Picture: one, two, small]"),
+            is("images/one, two", "small centered", 0)
+        );
         // Unknown words
-        assert_eq!(read("[Picture: cookies.jpg, smal]"), is("images/cookies.jpg", "medium centered", 1));
-        assert_eq!(read("[Picture: cookies, left, smal]"), is("images/cookies.jpg", "medium", 1));
-        assert_eq!(read("[Picture: missing.jpg, smal]"), is("images/missing.jpg", "medium centered", 1));
+        assert_eq!(
+            read("[Picture: cookies.jpg, smal]"),
+            is("images/cookies.jpg", "medium centered", 1)
+        );
+        assert_eq!(
+            read("[Picture: cookies, left, smal]"),
+            is("images/cookies.jpg", "medium", 1)
+        );
+        assert_eq!(
+            read("[Picture: missing.jpg, smal]"),
+            is("images/missing.jpg", "medium centered", 1)
+        );
         for text in ["[Foto: Anna Müller]", "See [Picture: a.jpg]", "[Picture: ]"] {
             assert!(!is_note(text));
         }
@@ -465,7 +609,11 @@ mod tests {
     fn places_pictures_in_markdown() {
         let names = ["my cookies.jpg".to_string()];
         assert_eq!(
-            place_pictures("one\\\n\\[Picture: my cookies\\]\ntwo ![*Our* cat](pics/my%20cookies.jpg \"380\") and ![](other.jpg)", &names, &mut Vec::new()),
+            place_pictures(
+                "one\\\n\\[Picture: my cookies\\]\ntwo ![*Our* cat](pics/my%20cookies.jpg \"380\") and ![](other.jpg)",
+                &names,
+                &mut Vec::new()
+            ),
             "one\n\n![](<images/my cookies.jpg> \"medium centered\")\n\ntwo ![Our cat](<images/my cookies.jpg> \"380\") and ![](other.jpg)"
         );
     }

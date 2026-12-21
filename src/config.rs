@@ -116,16 +116,32 @@ fn center() -> [f64; 2] {
 }
 
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let text = fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let text =
+        fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
 }
 
 impl Theme {
     pub fn check(&self) -> Result<()> {
-        let Colors { page, paper, text, heading } = &self.colors;
-        for (name, color) in [("page", page), ("paper", paper), ("text", text), ("heading", heading)] {
-            if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
-                bail!("the color \"{name}\" in theme.json is \"{color}\", but it has to look like \"#1a2b3c\"");
+        let Colors {
+            page,
+            paper,
+            text,
+            heading,
+        } = &self.colors;
+        for (name, color) in [
+            ("page", page),
+            ("paper", paper),
+            ("text", text),
+            ("heading", heading),
+        ] {
+            if color.len() != 7
+                || !color.starts_with('#')
+                || !color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                bail!(
+                    "the color \"{name}\" in theme.json is \"{color}\", but it has to look like \"#1a2b3c\""
+                );
             }
         }
         Ok(())

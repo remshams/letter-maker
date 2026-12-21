@@ -66,10 +66,11 @@ cargo install --locked cargo-machete@0.9.2 cargo-llvm-cov@0.9.0 cargo-crap@0.9.0
   first run on a machine takes a few minutes, later ones a few seconds for a small
   change. Without `origin/main` it skips the mutation tests and says so.
 - `scripts/check-commit.sh --all` runs the mutation tests for all code. That takes
-  about three minutes with 32 cores, and longer with fewer. Run it when you change or remove tests, because the hook only looks
-  at changed code.
-- CRAP scores above 6 and missed mutants are reported but do not stop a push yet.
-  Don't add new ones.
+  about three minutes with 32 cores, and longer with fewer. Run it when you change or
+  remove tests, because the hook only looks at changed code.
+- A CRAP score above 6 or a missed mutant stops the push. Split the function or add a
+  test. Skip a mutant in `.cargo/mutants.toml` only when no test can notice it, and say
+  why.
 - Never push with `--no-verify`. There is no other CI.
 - Look at the PDF and the email yourself when a change affects how they look.
 

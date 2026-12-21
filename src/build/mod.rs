@@ -1,4 +1,8 @@
 //! Makes the outputs that letter.json asks for.
+mod check;
+mod email;
+mod pdf;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -8,11 +12,9 @@ use anyhow::{Context, Result, bail};
 use image::DynamicImage;
 
 use crate::{
-    check, config,
+    config,
     config::{Letter, Output, Theme},
-    email,
     images::{self, Picture},
-    pdf,
     text::{self, Block},
 };
 

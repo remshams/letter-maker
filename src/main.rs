@@ -1,12 +1,9 @@
 //! Turns a text and pictures into an email, a PDF or Markdown. An agent runs this program, so every error says what to change.
 mod build;
-mod check;
 mod config;
-mod email;
 mod fonts;
 mod images;
 mod import;
-mod pdf;
 mod text;
 
 use std::path::PathBuf;

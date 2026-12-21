@@ -1329,7 +1329,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ttf-parser",
- "typst",
  "typst-as-lib",
  "typst-layout",
  "typst-pdf",

@@ -2,6 +2,8 @@
 name = "letter-maker"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"
@@ -15,7 +17,6 @@ roxmltree = "0.21.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 ttf-parser = "0.25.1"
-typst = "0.15.1"
 typst-as-lib = "0.18.0"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
@@ -24,6 +25,14 @@ zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+# The tests make real PDFs, which takes 5 times as long when Typst is not optimized.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
 
 [profile.release]
 opt-level = "s"

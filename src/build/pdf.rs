@@ -144,12 +144,7 @@ fn source(
     file: &dyn Fn(&str) -> Option<usize>,
     size: f64,
 ) -> String {
-    let slot = |slot: Slot| {
-        pictures.iter().find(|picture| {
-            letter.layout.slots().contains(&slot)
-                && picture.name.starts_with(&format!("{}.", slot.name()))
-        })
-    };
+    let slot = |slot: Slot| Picture::of_slot(pictures, letter.layout, slot);
     let alt = |slot: Slot| string(theme.images.get(slot).map_or("", |artwork| &artwork.alt));
     let height = |picture: &Picture| 210.0 * picture.height as f64 / picture.width as f64;
     let side = letter.layout == Layout::Side;

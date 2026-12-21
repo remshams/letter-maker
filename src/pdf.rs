@@ -6,7 +6,7 @@ use typst_layout::PagedDocument;
 use crate::{
     config::{Font, Layout, Letter, Theme},
     email::Picture,
-    text::{Block, Inline},
+    text::{self, Block, Inline, Width},
 };
 
 pub static FONTS: [&[u8]; 8] = [
@@ -23,6 +23,8 @@ pub static FONTS: [&[u8]; 8] = [
 const SIZE: f64 = 12.5;
 const NORMAL: f64 = 11.0;
 const SMALLEST: f64 = 9.5;
+/// The tallest picture that fits on a page, in points
+const TALLEST: f64 = 700.0;
 
 pub struct Pdf {
     pub bytes: Vec<u8>,
@@ -38,6 +40,8 @@ fn string(text: &str) -> String {
 struct Typst<'a> {
     pictures: &'a [Picture],
     file: &'a dyn Fn(&str) -> Option<usize>,
+    /// The text width in points
+    column: f64,
 }
 
 impl Typst<'_> {
@@ -51,10 +55,14 @@ impl Typst<'_> {
                 Inline::Emphasis(inner) => format!("#emph[{}];", self.inlines(inner)),
                 Inline::Link(url, inner) if !url.is_empty() => format!("#link({})[#underline[{}]];", string(url), self.inlines(inner)),
                 Inline::Link(_, inner) => self.inlines(inner),
-                Inline::Image { file, alt, width } => (self.file)(file).map_or(String::new(), |i| {
+                Inline::Image { file, alt, width, .. } => (self.file)(file).map_or(String::new(), |i| {
                     let Picture { name, image } = &self.pictures[i];
                     // An email pixel is 0.75 points.
-                    let width = width.unwrap_or(image.width).min(536) as f64 * 0.75;
+                    let width = match width.unwrap_or(Width::Pixels(image.width)) {
+                        Width::Pixels(width) => (width.min(536) as f64 * 0.75).min(self.column),
+                        Width::Share(share) => self.column * share,
+                    };
+                    let width = width.min(TALLEST * image.width as f64 / image.height as f64);
                     format!("#box(image({}, width: {width}pt, alt: {}));", string(name), string(alt))
                 }),
             })
@@ -66,6 +74,7 @@ impl Typst<'_> {
             .iter()
             .map(|block| match block {
                 Block::Heading(level, inner) => format!("#heading(level: {level})[{}]\n\n", self.inlines(inner)),
+                Block::Paragraph(inner) if text::centered(inner) => format!("#align(center)[{}]\n\n", self.inlines(inner)),
                 Block::Paragraph(inner) => format!("#par[{}]\n\n", self.inlines(inner)),
                 Block::List { start, items } => {
                     let items: Vec<String> = items.iter().map(|item| format!("[{}]", self.blocks(item))).collect();
@@ -86,7 +95,7 @@ fn source(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Picture]
     let alt = |name: &str| string(theme.images.get(name).map_or("", |slot| &slot.alt));
     let height = |picture: &Picture| 210.0 * picture.image.height as f64 / picture.image.width as f64;
     let side = letter.layout == Layout::Side;
-    let left = if side { 78 } else { 26 };
+    let (left, right) = if side { (78, 20) } else { (26, 26) };
     let background = slot("side").map_or("none".into(), |picture| format!("place(top + left, image({}, width: 62mm, height: 100%, fit: \"cover\", alt: {}))", string(&picture.name), alt("side")));
     let top = slot("top").map_or(String::new(), |picture| {
         let height = height(picture);
@@ -115,8 +124,7 @@ fn source(letter: &Letter, theme: &Theme, blocks: &[Block], pictures: &[Picture]
         text = theme.colors.text,
         title = string(&letter.subject),
         language = string(letter.language.get(..2).unwrap_or("en")),
-        right = if side { 20 } else { 26 },
-        body = Typst { pictures, file }.blocks(blocks),
+        body = Typst { pictures, file, column: (210 - left - right) as f64 / 25.4 * 72.0 }.blocks(blocks),
     )
 }
 

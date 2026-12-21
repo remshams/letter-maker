@@ -3,18 +3,12 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 use crate::{
     config::{Font, Layout, Letter, Theme},
-    images::Encoded,
+    images::Picture,
     text::{self, Block, Inline, Width},
 };
 
 const WIDTH: u32 = 640;
 const SIDE: u32 = 190;
-
-/// A picture under the name that the HTML uses.
-pub struct Picture {
-    pub name: String,
-    pub image: Encoded,
-}
 
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -42,8 +36,8 @@ impl Html<'_> {
                 Inline::Emphasis(inner) => format!("<em>{}</em>", self.inlines(inner)),
                 Inline::Link(url, inner) => format!("<a href=\"{}\" style=\"color:{};\">{}</a>", escape(url), self.theme.colors.heading, self.inlines(inner)),
                 Inline::Image { file, alt, width, centered } => (self.file)(file).map_or(String::new(), |i| {
-                    let Picture { name, image } = &self.pictures[i];
-                    let width = match width.unwrap_or(Width::Pixels(image.width)) {
+                    let Picture { name, width: own, .. } = &self.pictures[i];
+                    let width = match width.unwrap_or(Width::Pixels(*own)) {
                         Width::Pixels(width) => width.min(self.space),
                         Width::Share(share) => (self.space as f64 * share).round() as u32,
                     };
@@ -190,8 +184,8 @@ pub fn standalone(html: &str, pictures: &[Picture]) -> String {
             &format!("src=\"{}\"", picture.name),
             &format!(
                 "src=\"data:{};base64,{}\"",
-                picture.image.mime(),
-                STANDARD.encode(&picture.image.bytes)
+                picture.mime(),
+                STANDARD.encode(&picture.bytes)
             ),
         )
     })
@@ -264,8 +258,9 @@ pub fn draft(
         "Content-Type: text/html; charset=utf-8",
         html.as_bytes(),
     )];
-    related.extend(used.iter().map(|Picture { name, image }| {
-        part(&format!("Content-Type: {}; name=\"{name}\"\r\nContent-ID: <{name}@letter-maker>\r\nContent-Disposition: inline; filename=\"{name}\"", image.mime()), &image.bytes)
+    related.extend(used.iter().map(|picture| {
+        let name = &picture.name;
+        part(&format!("Content-Type: {}; name=\"{name}\"\r\nContent-ID: <{name}@letter-maker>\r\nContent-Disposition: inline; filename=\"{name}\"", picture.mime()), &picture.bytes)
     }));
     let mut body = multipart(
         "alternative",
@@ -328,16 +323,13 @@ mod tests {
 
     fn picture(name: &str, width: u32) -> Picture {
         let image = image::DynamicImage::new_rgb8(width, 10);
-        Picture {
-            name: name.into(),
-            image: crate::images::encode(&image, width).unwrap(),
-        }
+        crate::images::encode(name, &image, width).unwrap()
     }
 
     fn body(markdown: &str) -> String {
         let html = Html {
             theme: &theme("serif"),
-            pictures: &[picture("p.png", 400)],
+            pictures: &[picture("p", 400)],
             file: &|file| (file == "a.png").then_some(0),
             space: 300,
         };
@@ -408,10 +400,10 @@ mod tests {
 
     fn page(layout: &str, font: &str) -> String {
         let pictures = [
-            picture("top.png", 9),
-            picture("bottom.png", 9),
-            picture("side.png", 9),
-            picture("picture-1.png", 900),
+            picture("top", 9),
+            picture("bottom", 9),
+            picture("side", 9),
+            picture("picture-1", 900),
         ];
         let blocks = text::parse("![](a.png)");
         html(&letter(layout), &theme(font), &blocks, &pictures, &|_| {
@@ -469,7 +461,7 @@ mod tests {
         let lines: Vec<usize> = lines.split("\r\n").map(str::len).collect();
         assert_eq!(lines, [76, 60]);
         // Pictures that the text does not use stay out.
-        let mail = draft("Hi", "<p>", "a\nb", &[picture("p.png", 9)], None);
+        let mail = draft("Hi", "<p>", "a\nb", &[picture("p", 9)], None);
         assert!(!mail.contains("p.png"));
     }
 

@@ -4,6 +4,7 @@ mod check;
 mod config;
 mod docx;
 mod email;
+mod fonts;
 mod images;
 mod import;
 mod pdf;

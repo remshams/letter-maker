@@ -116,6 +116,26 @@ pub fn notes_inside(text: &str) -> Vec<String> {
     notes.map(|note| format!("the picture note \"{note}\" is inside other text and stays there as words. It needs a line of its own. Correct the text file and import it again into a new folder.")).collect()
 }
 
+/// Lines like "[PS]: Danke!" that Markdown reads as the address of a link, although no link uses them
+pub fn unused_links(markdown: &str) -> Vec<String> {
+    let parser = parser(markdown);
+    let mut unused: Vec<_> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(name, link)| (link.span.clone(), name.to_lowercase()))
+        .collect();
+    for event in parser {
+        if let Event::Start(Tag::Link { id, .. } | Tag::Image { id, .. }) = event {
+            unused.retain(|(_, name)| *name != id.to_lowercase());
+        }
+    }
+    unused.sort_by_key(|(span, _)| span.start);
+    unused
+        .into_iter()
+        .map(|(span, _)| format!("\"{}\" is the address of a link in Markdown, but no link uses it, so it is not in the letter. If it is text, write \\ before the first [ and import the file again into a new folder.", markdown[span].trim()))
+        .collect()
+}
+
 /// Splits a note into the file and the words behind it. A comma can also be part of the file name.
 fn split_note<'a>(rest: &'a str, names: &[String]) -> (&'a str, Vec<&'a str>) {
     let clean = |file: &'a str| file.trim().trim_matches(['"', '„', '“', '”']);
@@ -816,6 +836,16 @@ mod tests {
     fn keeps_text_between_lines_of_dashes() {
         let read = plain(&parse("one\n\n---\ntwo\n---\n\nthree"), false);
         assert_eq!(read, "one\n\ntwo\n\nthree");
+    }
+
+    #[test]
+    fn finds_links_that_nothing_uses() {
+        let markdown =
+            "[x][Web] ![y][pic]\n\n[PS]: Danke!\n[web]: https://a.de\n[pic]: a.jpg\n[b]: c";
+        let found = unused_links(markdown);
+        assert_eq!(found.len(), 2);
+        assert!(found[0].starts_with("\"[PS]: Danke!\" is"), "{found:?}");
+        assert!(found[1].starts_with("\"[b]: c\" is"));
     }
 
     #[test]

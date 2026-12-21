@@ -62,10 +62,12 @@ flowchart TD
         original["original<br>src/import/original.rs<br>Reads Word, text and Markdown files"]:::module
         docx["docx<br>src/import/docx.rs<br>Reads Word files"]:::module
     end
-    build["build<br>src/build.rs<br>Writes the outputs of a job"]:::module
-    check["check<br>src/check.rs<br>Word check, contrast, missing characters, email"]:::module
-    email["email<br>src/email.rs<br>Draws the email, writes the draft"]:::module
-    pdf["pdf<br>src/pdf.rs<br>Draws the PDF with Typst"]:::module
+    subgraph building ["Build"]
+        build["build<br>src/build/mod.rs<br>Writes the outputs of a job"]:::module
+        check["check<br>src/build/check.rs<br>Word check, contrast, missing characters, email"]:::module
+        email["email<br>src/build/email.rs<br>Draws the email, writes the draft"]:::module
+        pdf["pdf<br>src/build/pdf.rs<br>Draws the PDF with Typst"]:::module
+    end
     images["images<br>src/images.rs<br>Reads, crops and saves pictures"]:::module
     fonts["fonts<br>src/fonts.rs<br>Fonts of the PDF and of drawings"]:::module
     config["config<br>src/config.rs<br>letter.json and theme.json"]:::module
@@ -80,6 +82,9 @@ flowchart TD
     pdf --> config & fonts & images & text
     images --> config & fonts
 ```
+
+Each feature has a folder in `src/`: `import/` starts a job, `build/` writes its
+outputs. Modules that both features use stay directly in `src/`.
 
 The diagram is the rule. A test in
 [`tests/architecture.rs`](../../tests/architecture.rs) compares it with the code and
@@ -99,13 +104,16 @@ title: Importing a Word file with a picture note
 sequenceDiagram
     actor Agent
     participant Import as import
+    participant Original as original
     participant Docx as docx
     participant Text as text
     Agent->>Import: import letter.docx cookies.jpg --job summer
-    Import->>Docx: read the original
+    Import->>Original: read the original
+    Original->>Docx: read the Word file
     Docx->>Text: turn picture notes into pictures
     Text-->>Docx: Markdown and warnings
-    Docx-->>Import: Markdown, plain words, pictures
+    Docx-->>Original: Markdown, plain words, pictures
+    Original-->>Import: Markdown, plain words, subject, pictures
     Import-->>Agent: job folder, word count, warnings
 ```
 
@@ -116,14 +124,14 @@ title: Building an email and a PDF
 sequenceDiagram
     actor Agent
     participant Build as main and build
-    participant Import as import
+    participant Original as original
     participant Check as check
     participant Images as images
     participant Pdf as pdf
     participant Email as email
     Agent->>Build: build summer
-    Build->>Import: read the original again
-    Import-->>Build: plain words
+    Build->>Original: read the original again
+    Original-->>Build: plain words
     Build->>Check: compare the words
     Check-->>Build: changed words
     Build--xAgent: ERROR if a word changed

@@ -93,7 +93,7 @@ pub fn read(file: &Path, names: &[String]) -> Result<Source> {
             // A picture note is always a paragraph.
             let mut paragraphs = vec![Vec::new()];
             for line in text.split('\n').map(str::trim) {
-                if text::note(line).is_some() {
+                if text::is_note(line) {
                     paragraphs.extend([vec![line], Vec::new()]);
                 } else if line.is_empty() {
                     paragraphs.push(Vec::new());
@@ -101,9 +101,9 @@ pub fn read(file: &Path, names: &[String]) -> Result<Source> {
                     paragraphs.last_mut().unwrap().push(line);
                 }
             }
-            let (mut markdown, mut plain) = (Vec::new(), Vec::new());
+            let (mut markdown, mut plain, mut warnings) = (Vec::new(), Vec::new(), Vec::new());
             for lines in paragraphs.iter().filter(|lines| !lines.is_empty()) {
-                if let Some(picture) = text::note_picture(lines[0], names) {
+                if let Some(picture) = text::note_picture(lines[0], names, &mut warnings) {
                     markdown.push(picture);
                     continue;
                 }
@@ -118,16 +118,19 @@ pub fn read(file: &Path, names: &[String]) -> Result<Source> {
                     }
                 }
             }
-            Source { markdown: markdown.join("\n\n") + "\n", plain: plain.join("\n\n"), subject: String::new(), images: vec![], warnings: vec![] }
+            Source { markdown: markdown.join("\n\n") + "\n", plain: plain.join("\n\n"), subject: String::new(), images: vec![], warnings }
         }
         "md" | "markdown" => {
-            let markdown = text::place_pictures(&decode()?, names);
-            Source { plain: text::plain(&text::parse(&markdown), false), markdown, subject: String::new(), images: vec![], warnings: vec![] }
+            let mut warnings = Vec::new();
+            let markdown = text::place_pictures(&decode()?, names, &mut warnings);
+            Source { plain: text::plain(&text::parse(&markdown), false), markdown, subject: String::new(), images: vec![], warnings }
         }
         "doc" => bail!("old .doc files cannot be read. Save it as .docx first. On a Mac: textutil -convert docx \"{}\"", file.display()),
         _ => bail!("cannot read .{kind} files. Use .docx, .txt or .md."),
     };
     take_subject(&mut source);
+    // The notes on lines of their own are already pictures.
+    source.warnings.extend(text::notes_inside(&source.plain));
     if source.plain.trim().is_empty() {
         bail!("there is no text in {}", file.display());
     }

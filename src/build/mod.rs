@@ -329,7 +329,7 @@ fn original(job: &Path) -> Result<String> {
                 .to_lowercase();
             ["docx", "txt", "text", "md", "markdown"].contains(&kind.as_str())
         });
-    Ok(crate::import::original::read(
+    Ok(crate::original::read(
         &file.with_context(|| format!("{} does not hold the original text", folder.display()))?,
         &[],
     )?

@@ -1,9 +1,11 @@
 //! Reads the original: a Word, text or Markdown file.
+mod docx;
+
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, bail};
 
-use crate::{import::docx, text};
+use crate::text;
 
 #[derive(Default)]
 pub struct Source {

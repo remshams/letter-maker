@@ -18,7 +18,8 @@ Typst first.
 
 ## Decision
 
-The `pre-push` hook runs every check on the pushed commit, and there is no CI:
+The `pre-push` hook runs every check on the last commit of each pushed
+branch, and there is no CI:
 
 - formatting, clippy, unused dependencies, tests, coverage and CRAP scores
 - mutation tests with `cargo mutants`, only for lines that changed since the newest
@@ -33,7 +34,9 @@ mutant takes about a second. This also keeps mutants out of the working files.
 A small change is checked in seconds. All mutants take about two and a half minutes on
 a computer with 32 cores. The copies can use more than 20 GB on a disk that does not
 share equal blocks. The hook must be turned on in each clone, and `--no-verify` skips
-it. It checks only the system it runs on. Weaker tests are not noticed while the code
+it. It checks only the system it runs on, and commits below the last one are not
+checked on their own. Two pushes at the same time wait for each other on Linux, but
+not on macOS, which has no `flock`. Weaker tests are not noticed while the code
 stays the same, unless somebody runs `scripts/check-commit.sh --all`.
 
 Move the mutation tests to CI when a normal push takes longer than people accept.

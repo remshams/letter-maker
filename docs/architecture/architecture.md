@@ -76,8 +76,8 @@ flowchart TD
     images --> config & pdf
 ```
 
-Review keeps these dependencies. Rust only makes sure that a module uses what another
-one makes public. `email`, `images` and `pdf` depend on each other in a circle: `images`
+Nothing enforces these dependencies except review. Rust only makes sure that a module
+uses what another one makes public. `email`, `images` and `pdf` depend on each other in a circle: `images`
 takes the fonts from `pdf`, `pdf` takes the picture type from `email`, and `email` takes
 the saved picture from `images`.
 
@@ -109,7 +109,7 @@ title: Building an email and a PDF
 ---
 sequenceDiagram
     actor Agent
-    participant Build as build
+    participant Build as main and build
     participant Import as import
     participant Check as check
     participant Images as images
@@ -119,7 +119,8 @@ sequenceDiagram
     Build->>Import: read the original again
     Import-->>Build: plain words
     Build->>Check: compare the words
-    Check--xAgent: ERROR with the changed words
+    Check-->>Build: changed words
+    Build--xAgent: ERROR if a word changed
     Build->>Images: crop and save each picture twice
     Images-->>Build: pictures for the screen and for print
     Build->>Pdf: draw the blocks, smaller if needed
@@ -147,8 +148,8 @@ word.
 
 ## Tests and quality gates
 
-Unit tests sit next to the code. The `pre-push` hook checks every pushed commit
-([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
+Unit tests sit next to the code. The `pre-push` hook checks the last commit of each
+pushed branch ([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
 [`scripts/check.sh`](../../scripts/check.sh) runs rustfmt, clippy, cargo-machete, the
 tests with coverage, and the CRAP scores.
 [`scripts/check-commit.sh`](../../scripts/check-commit.sh) runs the same on a copy and

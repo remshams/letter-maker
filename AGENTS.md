@@ -43,7 +43,8 @@ modules, dependencies, processes or external systems change. The
 Keep the program small and simple. The files of a job belong to the user, so handle
 realistic mistakes in them, but don't harden against attacks on local files.
 
-Turn on the Git hooks once per clone:
+Turn on the Git hooks once per clone. `pre-commit` checks the formatting of your
+files, and `pre-push` runs all checks:
 
 ```sh
 git config core.hooksPath .githooks
@@ -61,10 +62,11 @@ cargo install --locked cargo-machete@0.9.2 cargo-llvm-cov@0.9.0 cargo-crap@0.9.0
 - `scripts/check.sh` runs the fast checks on your files: formatting, clippy, unused
   dependencies, tests, coverage and CRAP scores. Run it before you hand off a change.
 - `scripts/check-commit.sh` also runs mutation tests for the lines that a commit
-  changes. The `pre-push` hook runs it for every pushed commit. The first run on a
-  machine takes a few minutes, later ones a few seconds for a small change.
-- `scripts/check-commit.sh --all` runs the mutation tests for all code, in about
-  three minutes. Run it when you change or remove tests, because the hook only looks
+  changes. The `pre-push` hook runs it for the last commit of each pushed branch. The
+  first run on a machine takes a few minutes, later ones a few seconds for a small
+  change. Without `origin/main` it skips the mutation tests and says so.
+- `scripts/check-commit.sh --all` runs the mutation tests for all code. That takes
+  about three minutes with 32 cores, and longer with fewer. Run it when you change or remove tests, because the hook only looks
   at changed code.
 - CRAP scores above 6 and missed mutants are reported but do not stop a push yet.
   Don't add new ones.
@@ -73,8 +75,7 @@ cargo install --locked cargo-machete@0.9.2 cargo-llvm-cov@0.9.0 cargo-crap@0.9.0
 
 ## Tests
 
-- Unit tests sit next to the code. Use `proptest` for rules that hold for every
-  text, for example that the import changes no word.
+- Unit tests sit next to the code.
 - End-to-end tests run the program as a user would and check only its output and
   files. They don't call its internal functions.
 

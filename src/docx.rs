@@ -1,7 +1,6 @@
 //! Reads the text and the pictures of a Word file. The look of the document is left behind.
 use std::{
     collections::HashMap,
-    fs::File,
     io::{Cursor, Read},
     path::Path,
 };
@@ -54,6 +53,11 @@ impl Local for Node<'_, '_> {
     }
 }
 
+/// The value of a property such as `<w:jc w:val="center"/>`
+fn value<'a>(properties: Option<Node<'a, '_>>, name: &str) -> Option<&'a str> {
+    attr(child(properties?, name)?, "val")
+}
+
 /// `<w:b/>` turns bold on and `<w:b w:val="0"/>` turns it off.
 fn on(properties: Option<Node>, name: &str) -> bool {
     properties
@@ -66,6 +70,13 @@ struct Look {
     bold: bool,
     italic: bool,
     link: Option<String>,
+}
+
+/// What a paragraph is
+enum Kind {
+    Heading(usize),
+    Item { bullet: bool, depth: usize },
+    Text,
 }
 
 enum Piece {
@@ -89,8 +100,7 @@ struct Reader<'n> {
 }
 
 pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
-    let mut bytes = Vec::new();
-    File::open(path)?.read_to_end(&mut bytes)?;
+    let bytes = std::fs::read(path)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| {
         anyhow!(
             "{} is not a Word file. Save it as .docx again.",
@@ -99,24 +109,10 @@ pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
     })?;
     let document = xml(&mut archive, "word/document.xml").context("the Word file has no text")?;
     let tree = Document::parse(&document)?;
-
-    let mut warnings = Vec::new();
-    for (name, what) in [
-        ("word/footnotes.xml", "footnotes"),
-        ("word/header1.xml", "a page header"),
-        ("word/footer1.xml", "a page footer"),
-    ] {
-        let has_text = xml(&mut archive, name).is_some_and(|text| {
-            Document::parse(&text).is_ok_and(|tree| {
-                tree.descendants().any(|node| {
-                    node.has_tag_name_local("t") && !node.text().unwrap_or("").trim().is_empty()
-                })
-            })
-        });
-        if has_text {
-            warnings.push(format!("the document has {what}, which was not imported"));
-        }
-    }
+    let body = tree
+        .descendants()
+        .find(|node| node.has_tag_name_local("body"))
+        .context("the Word file has no text")?;
 
     let mut reader = Reader {
         names,
@@ -124,42 +120,68 @@ pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
         styles: styles(&mut archive),
         bullets: bullets(&mut archive),
         images: Vec::new(),
-        warnings,
+        warnings: other_parts(&mut archive),
         markdown: Vec::new(),
         plain: Vec::new(),
         in_list: false,
     };
-    let body = tree
-        .descendants()
-        .find(|node| node.has_tag_name_local("body"))
-        .context("the Word file has no text")?;
     reader.blocks(body);
-
-    let mut images = Vec::new();
-    for target in &reader.images {
-        let name = target.rsplit('/').next().unwrap_or(target).to_string();
-        let inside = if target.starts_with('/') {
-            target.trim_start_matches('/').to_string()
-        } else {
-            format!("word/{target}")
-        };
-        match part(&mut archive, &inside) {
-            Some(bytes) if !images.iter().any(|(known, _)| *known == name) => {
-                images.push((name, bytes))
-            }
-            Some(_) => {}
-            None => reader
-                .warnings
-                .push(format!("the picture {name} is not inside the Word file")),
-        }
-    }
-    let markdown = reader.markdown.concat().trim().to_string() + "\n";
+    let images = images(&mut archive, &reader.images, &mut reader.warnings);
     Ok(Docx {
-        markdown,
+        markdown: reader.markdown.concat().trim().to_string() + "\n",
         plain: reader.plain.join("\n\n"),
         images,
         warnings: reader.warnings,
     })
+}
+
+/// A warning for each part of the document that is not imported
+fn other_parts(archive: &mut Archive) -> Vec<String> {
+    let mut has_text = |name: &str| {
+        xml(archive, name).is_some_and(|text| {
+            Document::parse(&text).is_ok_and(|tree| {
+                tree.descendants()
+                    .filter(|node| node.has_tag_name_local("t"))
+                    .any(|node| !node.text().unwrap_or("").trim().is_empty())
+            })
+        })
+    };
+    [
+        ("word/footnotes.xml", "footnotes"),
+        ("word/header1.xml", "a page header"),
+        ("word/footer1.xml", "a page footer"),
+    ]
+    .into_iter()
+    .filter(|(name, _)| has_text(name))
+    .map(|(_, what)| format!("the document has {what}, which was not imported"))
+    .collect()
+}
+
+/// The pictures of the text, each one once
+fn images(
+    archive: &mut Archive,
+    targets: &[String],
+    warnings: &mut Vec<String>,
+) -> Vec<(String, Vec<u8>)> {
+    let mut images: Vec<(String, Vec<u8>)> = Vec::new();
+    for target in targets {
+        let name = file_name(target);
+        if images.iter().any(|(known, _)| *known == name) {
+            continue;
+        }
+        // A path is relative to the folder of the document.
+        let inside = format!("word/{target}");
+        let inside = target.strip_prefix('/').unwrap_or(&inside);
+        match part(archive, inside) {
+            Some(bytes) => images.push((name, bytes)),
+            None => warnings.push(format!("the picture {name} is not inside the Word file")),
+        }
+    }
+    images
+}
+
+fn file_name(target: &str) -> String {
+    target.rsplit('/').next().unwrap_or(target).to_string()
 }
 
 fn relations(archive: &mut Archive) -> HashMap<String, String> {
@@ -236,30 +258,19 @@ fn bullets(archive: &mut Archive) -> HashMap<(String, String), bool> {
     out
 }
 
-impl Reader<'_> {
+impl<'i> Reader<'_> {
     fn blocks(&mut self, parent: Node) {
-        for node in parent.children().filter(Node::is_element) {
+        for node in parent.children() {
             match node.tag_name().name() {
                 "p" => self.paragraph(node),
                 "tbl" => {
                     self.warnings
                         .push("a table was imported as single paragraphs".into());
-                    for cell in node
-                        .descendants()
-                        .filter(|node| node.has_tag_name_local("tc"))
-                    {
-                        // A table inside a cell is reached by the cell's own blocks.
-                        if cell
-                            .ancestors()
-                            .filter(|node| node.has_tag_name_local("tbl"))
-                            .nth(0)
-                            == Some(node)
-                        {
-                            self.blocks(cell);
-                        }
-                    }
+                    self.blocks(node);
                 }
-                "sdt" | "sdtContent" | "ins" | "moveTo" | "customXml" => self.blocks(node),
+                "tr" | "tc" | "sdt" | "sdtContent" | "ins" | "moveTo" | "customXml" => {
+                    self.blocks(node)
+                }
                 _ => {}
             }
         }
@@ -267,76 +278,53 @@ impl Reader<'_> {
 
     fn paragraph(&mut self, node: Node) {
         let properties = child(node, "pPr");
-        let style = properties
-            .and_then(|node| child(node, "pStyle"))
-            .and_then(|node| attr(node, "val"))
-            .unwrap_or("");
-        let style = self
-            .styles
-            .get(style)
-            .cloned()
-            .unwrap_or_else(|| style.to_lowercase());
-
+        let style = self.style(properties);
         let mut pieces = Vec::new();
         let mut boxes = Vec::new();
         self.runs(node, &Look::default(), &mut pieces, &mut boxes);
-
-        let centered = properties
-            .and_then(|node| child(node, "jc"))
-            .and_then(|node| attr(node, "val"))
-            == Some("center");
-        if centered && plain(&pieces).trim().is_empty() {
-            for piece in &mut pieces {
-                if let Piece::Image(_, title) = piece {
-                    *title = format!("{title} centered").trim_start().into();
-                }
-            }
+        if value(properties, "jc") == Some("center") {
+            center_pictures(&mut pieces);
         }
-        let level = match style.as_str() {
-            "title" => Some(1),
-            _ => style
-                .strip_prefix("heading ")
-                .and_then(|level| level.parse::<usize>().ok())
-                .map(|level| level.min(3)),
-        };
-        let list = properties
-            .and_then(|node| child(node, "numPr"))
-            .and_then(|node| {
-                let id = attr(child(node, "numId")?, "val")?.to_string();
-                let depth = child(node, "ilvl")
-                    .and_then(|node| attr(node, "val"))
-                    .unwrap_or("0")
-                    .to_string();
-                (id != "0").then_some((id, depth))
-            });
-        let list = list
-            .or_else(|| {
-                style
-                    .starts_with("list bullet")
-                    .then(|| ("bullet".into(), "0".into()))
-            })
-            .or_else(|| {
-                style
-                    .starts_with("list number")
-                    .then(|| ("number".into(), "0".into()))
-            });
-
+        let kind = heading_level(&style)
+            .map(Kind::Heading)
+            .or_else(|| self.list(properties, &style))
+            .unwrap_or(Kind::Text);
         for pieces in split_notes(pieces) {
-            self.part(&pieces, level, list.clone());
+            self.part(&pieces, &kind);
         }
         for content in boxes {
             self.blocks(content);
         }
     }
 
+    fn style(&self, properties: Option<Node>) -> String {
+        let id = value(properties, "pStyle").unwrap_or("");
+        let name = self.styles.get(id).cloned();
+        name.unwrap_or_else(|| id.to_lowercase())
+    }
+
+    /// The list that a paragraph belongs to, from its own numbering or its style
+    fn list(&self, properties: Option<Node>, style: &str) -> Option<Kind> {
+        let numbering = properties.and_then(|node| child(node, "numPr"));
+        if let Some(id) = value(numbering, "numId").filter(|id| *id != "0") {
+            let depth = value(numbering, "ilvl").unwrap_or("0");
+            let key = (id.to_string(), depth.to_string());
+            return Some(Kind::Item {
+                bullet: self.bullets.get(&key).copied().unwrap_or(true),
+                depth: depth.parse().unwrap_or(0),
+            });
+        }
+        let bullet = style.starts_with("list bullet");
+        (bullet || style.starts_with("list number")).then_some(Kind::Item { bullet, depth: 0 })
+    }
+
     /// A paragraph, or the part of it before or after a picture note, or the note
-    fn part(&mut self, pieces: &[Piece], level: Option<usize>, list: Option<(String, String)>) {
+    fn part(&mut self, pieces: &[Piece], kind: &Kind) {
         let plain = plain(pieces);
         if !has_image(pieces)
             && let Some(picture) = text::note_picture(&plain, self.names, &mut self.warnings)
         {
-            self.markdown.push(format!("\n\n{picture}"));
-            self.in_list = false;
+            self.add(&Kind::Text, &picture);
             return;
         }
         if !plain.trim().is_empty() {
@@ -352,96 +340,146 @@ impl Reader<'_> {
                 plain.trim().chars().take(40).collect::<String>()
             ));
         }
-        if !markdown.trim().is_empty() {
-            match (level, list) {
-                (Some(level), _) => {
-                    let title = markdown_plain(pieces).replace("\\\n", " ");
-                    self.markdown
-                        .push(format!("\n\n{}", text::heading(level, title.trim())));
-                    self.in_list = false;
-                }
-                (None, Some((id, depth))) => {
-                    let bullet = self
-                        .bullets
-                        .get(&(id.clone(), depth.clone()))
-                        .copied()
-                        .unwrap_or(id != "number");
-                    let indent = "   ".repeat(depth.parse().unwrap_or(0));
-                    let gap = if self.in_list { "\n" } else { "\n\n" };
-                    let marker = if bullet { "-  " } else { "1. " };
-                    self.markdown.push(format!(
-                        "{gap}{indent}{marker}{}",
-                        markdown.trim().replace('\n', &format!("\n{indent}   "))
-                    ));
-                    self.in_list = true;
-                }
-                (None, None) => {
-                    self.markdown.push(format!("\n\n{}", markdown.trim()));
-                    self.in_list = false;
-                }
-            }
+        if let Kind::Heading(_) = kind {
+            markdown = markdown_plain(pieces).replace("\\\n", " ");
         }
+        self.add(kind, markdown.trim());
     }
 
-    fn runs<'a, 'i>(
+    fn add(&mut self, kind: &Kind, markdown: &str) {
+        if markdown.is_empty() {
+            return;
+        }
+        let was_in_list = std::mem::replace(&mut self.in_list, matches!(kind, Kind::Item { .. }));
+        // Items of one list have no empty line between them.
+        let gap = if was_in_list && self.in_list {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        self.markdown
+            .push(format!("{gap}{}", kind.markdown(markdown)));
+    }
+
+    /// Collects the text and pictures of a paragraph. The content of text boxes goes into `boxes`.
+    fn runs<'a>(
         &mut self,
         parent: Node<'a, 'i>,
         look: &Look,
         pieces: &mut Vec<Piece>,
         boxes: &mut Vec<Node<'a, 'i>>,
     ) {
-        for node in parent.children().filter(Node::is_element) {
-            match node.tag_name().name() {
-                "r" => {
-                    let properties = child(node, "rPr");
-                    if on(properties, "vanish") {
-                        continue;
-                    }
-                    let look = Look {
-                        bold: on(properties, "b"),
-                        italic: on(properties, "i"),
-                        link: look.link.clone(),
-                    };
+        for node in parent.children() {
+            self.element(node, look, pieces, boxes);
+        }
+    }
+
+    fn element<'a>(
+        &mut self,
+        node: Node<'a, 'i>,
+        look: &Look,
+        pieces: &mut Vec<Piece>,
+        boxes: &mut Vec<Node<'a, 'i>>,
+    ) {
+        if let Some(text) = characters(node) {
+            push(pieces, text, look);
+            return;
+        }
+        match node.tag_name().name() {
+            "txbxContent" => boxes.push(node),
+            "blip" | "imagedata" => pieces.extend(self.picture(node)),
+            _ => {
+                if let Some(look) = self.look(node, look) {
                     self.runs(node, &look, pieces, boxes);
                 }
-                "hyperlink" => {
-                    let link = attr(node, "id")
-                        .and_then(|id| self.targets.get(id))
-                        .cloned();
-                    self.runs(
-                        node,
-                        &Look {
-                            link,
-                            ..look.clone()
-                        },
-                        pieces,
-                        boxes,
-                    );
-                }
-                "t" => push(pieces, node.text().unwrap_or(""), look),
-                "tab" => push(pieces, " ", look),
-                "br" | "cr" if attr(node, "type").is_none_or(|kind| kind == "textWrapping") => {
-                    push(pieces, "\n", look)
-                }
-                "noBreakHyphen" => push(pieces, "\u{2011}", look),
-                "txbxContent" => boxes.push(node),
-                "blip" | "imagedata" => {
-                    if let Some(target) = attr(node, "embed")
-                        .or(attr(node, "id"))
-                        .and_then(|id| self.targets.get(id))
-                        .cloned()
-                    {
-                        pieces.push(Piece::Image(
-                            target.rsplit('/').next().unwrap_or(&target).to_string(),
-                            size(node),
-                        ));
-                        self.images.push(target);
-                    }
-                }
-                // Deleted text, formatting and the older copy of the same drawing
-                "del" | "moveFrom" | "pPr" | "rPr" | "Fallback" | "instrText" => {}
-                _ => self.runs(node, look, pieces, boxes),
             }
+        }
+    }
+
+    /// The look of the text in this element, or None if the text is not part of the letter
+    fn look(&self, node: Node, parent: &Look) -> Option<Look> {
+        // Deleted text, formatting and the older copy of the same drawing
+        let ignored = ["del", "moveFrom", "pPr", "rPr", "Fallback", "instrText"];
+        if ignored.contains(&node.tag_name().name()) {
+            return None;
+        }
+        let mut look = parent.clone();
+        if node.has_tag_name_local("hyperlink") {
+            look.link = attr(node, "id")
+                .and_then(|id| self.targets.get(id))
+                .cloned();
+        }
+        if node.has_tag_name_local("r") {
+            let properties = child(node, "rPr");
+            if on(properties, "vanish") {
+                return None;
+            }
+            look.bold = on(properties, "b");
+            look.italic = on(properties, "i");
+        }
+        Some(look)
+    }
+
+    fn picture(&mut self, node: Node) -> Option<Piece> {
+        let id = attr(node, "embed").or(attr(node, "id"))?;
+        let target = self.targets.get(id)?;
+        self.images.push(target.clone());
+        Some(Piece::Image(file_name(target), size(node)))
+    }
+}
+
+impl Kind {
+    fn markdown(&self, content: &str) -> String {
+        match self {
+            Kind::Heading(level) => text::heading(*level, content),
+            Kind::Item { bullet, depth } => item(*bullet, *depth, content),
+            Kind::Text => content.to_string(),
+        }
+    }
+}
+
+fn item(bullet: bool, depth: usize, markdown: &str) -> String {
+    let indent = "   ".repeat(depth);
+    let marker = if bullet { "-  " } else { "1. " };
+    let lines = markdown.replace('\n', &format!("\n{indent}   "));
+    format!("{indent}{marker}{lines}")
+}
+
+/// The text that an element stands for
+fn characters<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    match node.tag_name().name() {
+        "t" => Some(node.text().unwrap_or("")),
+        "tab" => Some(" "),
+        "noBreakHyphen" => Some("\u{2011}"),
+        "br" | "cr" => Some(line_break(attr(node, "type"))),
+        _ => None,
+    }
+}
+
+/// Page and column breaks have no meaning in a letter.
+fn line_break(kind: Option<&str>) -> &'static str {
+    match kind {
+        None | Some("textWrapping") => "\n",
+        _ => "",
+    }
+}
+
+fn heading_level(style: &str) -> Option<usize> {
+    if style == "title" {
+        return Some(1);
+    }
+    let level: usize = style.strip_prefix("heading ")?.parse().ok()?;
+    Some(level.min(3))
+}
+
+/// Centers pictures that stand alone. The text of a letter is always on the left.
+fn center_pictures(pieces: &mut [Piece]) {
+    if !plain(pieces).trim().is_empty() {
+        return;
+    }
+    for piece in pieces {
+        if let Piece::Image(_, title) = piece {
+            *title = format!("{title} centered").trim_start().into();
         }
     }
 }
@@ -493,25 +531,8 @@ fn has_image(pieces: &[Piece]) -> bool {
 
 /// Gives each picture note its own part, because it can stand between two line breaks of one paragraph.
 fn split_notes(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
-    if !plain(&pieces).lines().any(text::is_note) {
-        return vec![pieces];
-    }
-    let mut lines = vec![Vec::new()];
-    for piece in pieces {
-        match piece {
-            Piece::Text(text, look) => {
-                for (i, line) in text.split('\n').enumerate() {
-                    if i > 0 {
-                        lines.push(Vec::new());
-                    }
-                    push(lines.last_mut().unwrap(), line, &look);
-                }
-            }
-            image => lines.last_mut().unwrap().push(image),
-        }
-    }
     let mut parts = vec![Vec::new()];
-    for line in lines {
+    for line in lines(pieces) {
         if text::is_note(&plain(&line)) && !has_image(&line) {
             parts.extend([line, Vec::new()]);
             continue;
@@ -521,13 +542,31 @@ fn split_notes(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
             push(part, "\n", &Look::default());
         }
         for piece in line {
-            match piece {
-                Piece::Text(text, look) => push(part, &text, &look),
-                image => part.push(image),
-            }
+            add_piece(part, piece);
         }
     }
     parts
+}
+
+fn lines(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
+    let mut lines = vec![Vec::new()];
+    for piece in pieces {
+        let Piece::Text(text, look) = piece else {
+            lines.last_mut().unwrap().push(piece);
+            continue;
+        };
+        let mut parts = text.split('\n');
+        push(lines.last_mut().unwrap(), parts.next().unwrap_or(""), &look);
+        lines.extend(parts.map(|part| vec![Piece::Text(part.into(), look.clone())]));
+    }
+    lines
+}
+
+fn add_piece(pieces: &mut Vec<Piece>, piece: Piece) {
+    match piece {
+        Piece::Text(text, look) => push(pieces, &text, &look),
+        image => pieces.push(image),
+    }
 }
 
 fn push(pieces: &mut Vec<Piece>, text: &str, look: &Look) {
@@ -567,47 +606,40 @@ fn markdown_plain(pieces: &[Piece]) -> String {
 fn markdown(pieces: &[Piece]) -> String {
     let mut out = String::new();
     for piece in pieces {
-        let (text, look) = match piece {
-            Piece::Text(text, look) => (text, look),
-            Piece::Image(name, title) => {
-                out += &image(name, title);
-                continue;
-            }
+        out += &match piece {
+            Piece::Text(text, look) => formatted(text, look, out.is_empty() || out.ends_with('\n')),
+            Piece::Image(name, title) => image(name, title),
         };
-        // Spaces have to stand outside of the stars.
-        let inner = text.trim();
-        if inner.is_empty() {
-            out += &text.replace('\n', "\\\n");
-            continue;
-        }
-        let start = text.len() - text.trim_start().len();
-        let end = start + inner.len();
-        let marks = match (look.bold, look.italic) {
-            (true, true) => "***",
-            (true, false) => "**",
-            (false, true) => "*",
-            _ => "",
-        };
-        // Only the start of a line needs the escape for lists and headings.
-        let safe = if out.is_empty() || out.ends_with('\n') {
-            escaped(inner)
-        } else {
-            escaped(&format!("x{inner}"))[1..].to_string()
-        };
-        let mut part = format!("{marks}{safe}{marks}");
-        if let Some(link) = &look.link {
-            part = format!("[{part}](<{link}>)");
-        }
-        out += &text[..start].replace('\n', "\\\n");
-        out += &part;
-        out += &text[end..].replace('\n', "\\\n");
     }
-    // A line break at the end of a paragraph would stay as a backslash.
-    let mut out = out.trim();
-    while let Some(rest) = out.strip_suffix('\\').filter(|rest| !rest.ends_with('\\')) {
-        out = rest.trim_end();
+    // Markdown would show a line break at the end of a paragraph as a backslash.
+    let mut out = out.as_str();
+    while let Some(rest) = out.trim_end_matches(' ').strip_suffix("\\\n") {
+        out = rest;
     }
-    out.to_string()
+    out.trim().to_string()
+}
+
+/// Text with stars and links around it. Spaces have to stand outside of the stars.
+fn formatted(text: &str, look: &Look, starts_line: bool) -> String {
+    let inner = text.trim();
+    let breaks = |space: &str| space.replace('\n', "\\\n");
+    if inner.is_empty() {
+        return breaks(text);
+    }
+    let (before, after) = text.split_once(inner).unwrap_or_default();
+    let marks = "*".repeat(2 * usize::from(look.bold) + usize::from(look.italic));
+    // Only the start of a line needs the escape for lists and headings.
+    let safe = if starts_line || before.contains('\n') {
+        escaped(inner)
+    } else {
+        escaped(&format!("x{inner}"))[1..].to_string()
+    };
+    let part = format!("{marks}{safe}{marks}");
+    let part = match &look.link {
+        Some(link) => format!("[{part}](<{link}>)"),
+        None => part,
+    };
+    breaks(before) + &part + &breaks(after)
 }
 
 #[cfg(test)]
@@ -706,6 +738,26 @@ mod tests {
         );
         assert_eq!(read.plain, "one\n\ntwo");
         assert!(read.warnings.is_empty());
+    }
+
+    #[test]
+    fn leaves_out_breaks_at_the_end_but_no_backslash() {
+        let read = document(
+            r#"<w:p><w:r><w:t>C:\</w:t><w:br/><w:t xml:space="preserve"> </w:t><w:br/></w:r></w:p>"#,
+        );
+        assert_eq!(read.markdown, "C:\\\\\n");
+        assert!(read.warnings.is_empty());
+    }
+
+    #[test]
+    fn escapes_only_the_start_of_a_line() {
+        let read = document(&format!(
+            "<w:p>{}{}<w:r><w:br/></w:r>{}</w:p>",
+            run("", "# a "),
+            run("<w:i/>", "# b"),
+            run("<w:i/>", "# c")
+        ));
+        assert_eq!(read.markdown, "\\# a *# b*\\\n*\\# c*\n");
     }
 
     #[test]

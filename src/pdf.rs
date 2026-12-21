@@ -181,13 +181,13 @@ pub fn make(
     pictures: &[Picture],
     file: &dyn Fn(&str) -> Option<usize>,
 ) -> Result<Pdf> {
-    let compile = |size| {
+    let at_size = |size| {
         compile(
             source(letter, theme, blocks, pictures, file, size),
             pictures,
         )
     };
-    let (document, pages, size) = fit(letter.max_pages, compile)?;
+    let (document, pages, size) = fit(letter.max_pages, at_size)?;
     let bytes = typst_pdf::pdf(&document, &Default::default())
         .map_err(|error| anyhow!("cannot write the PDF: {error:?}"))?;
     Ok(Pdf { bytes, pages, size })

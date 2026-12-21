@@ -2,8 +2,8 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 use crate::{
+    build::images::Picture,
     config::{Font, Layout, Letter, Slot, Theme},
-    images::Picture,
     text::{self, Block, Inline, Width},
 };
 
@@ -323,7 +323,7 @@ mod tests {
 
     fn picture(name: &str, width: u32) -> Picture {
         let image = image::DynamicImage::new_rgb8(width, 10);
-        crate::images::encode(name, &image, width).unwrap()
+        crate::build::images::encode(name, &image, width).unwrap()
     }
 
     fn body(markdown: &str) -> String {

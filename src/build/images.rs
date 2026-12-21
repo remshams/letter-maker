@@ -9,8 +9,8 @@ use image::{
 use resvg::{tiny_skia, usvg};
 
 use crate::{
+    build::fonts::FONTS,
     config::{Artwork, Color},
-    fonts::FONTS,
 };
 
 /// A picture that is ready for an output

@@ -3,45 +3,25 @@ use crate::{config::Theme, docx::words, pdf::FONTS};
 
 /// The places where the words differ, with a few words around them. Empty when nothing changed.
 pub fn changes(original: &str, now: &str) -> Vec<String> {
-    let (a, b) = (words(original), words(now));
-    // The longest common row of words, counted from the end
-    let mut table = vec![vec![0u32; b.len() + 1]; a.len() + 1];
-    for i in (0..a.len()).rev() {
-        for j in (0..b.len()).rev() {
-            table[i][j] = if a[i] == b[j] {
-                table[i + 1][j + 1] + 1
+    let (original, now) = (words(original), words(now));
+    similar::capture_diff_slices(similar::Algorithm::Myers, &original, &now)
+        .into_iter()
+        .filter(|part| part.tag() != similar::DiffTag::Equal)
+        .map(|part| {
+            let (old, new) = (part.old_range(), part.new_range());
+            let before = original[old.start.saturating_sub(3)..old.start].join(" ");
+            let place = if before.is_empty() {
+                "at the start".into()
             } else {
-                table[i + 1][j].max(table[i][j + 1])
+                format!("after \"{before}\"")
             };
-        }
-    }
-    let (mut i, mut j, mut out) = (0, 0, Vec::new());
-    while i < a.len() || j < b.len() {
-        if i < a.len() && j < b.len() && a[i] == b[j] {
-            (i, j) = (i + 1, j + 1);
-            continue;
-        }
-        let (from_a, from_b) = (i, j);
-        while (i < a.len() || j < b.len()) && !(i < a.len() && j < b.len() && a[i] == b[j]) {
-            if j >= b.len() || (i < a.len() && table[i + 1][j] >= table[i][j + 1]) {
-                i += 1
-            } else {
-                j += 1
-            }
-        }
-        let before = a[from_a.saturating_sub(3)..from_a].join(" ");
-        let place = if before.is_empty() {
-            "at the start".into()
-        } else {
-            format!("after \"{before}\"")
-        };
-        out.push(format!(
-            "{place}: original \"{}\", now \"{}\"",
-            a[from_a..i].join(" "),
-            b[from_b..j].join(" ")
-        ));
-    }
-    out
+            format!(
+                "{place}: original \"{}\", now \"{}\"",
+                original[old].join(" "),
+                now[new].join(" ")
+            )
+        })
+        .collect()
 }
 
 fn light(color: &str) -> f64 {

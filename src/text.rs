@@ -1,7 +1,7 @@
 //! The text of a letter as blocks, read from Markdown. Every output is made from these blocks.
 use std::{iter::Peekable, num::NonZeroU32};
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,7 +45,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
 }
 
 fn parser(markdown: &str) -> Parser<'_> {
-    Parser::new_ext(markdown, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
+    Parser::new(markdown)
 }
 
 /// The name of each size and position, and the words for it
@@ -297,7 +297,6 @@ fn starts_block(event: &Event) -> bool {
                     | Tag::Paragraph
                     | Tag::CodeBlock(_)
                     | Tag::HtmlBlock
-                    | Tag::MetadataBlock(_)
                     | Tag::BlockQuote(_)
                     | Tag::List(_)
             )
@@ -311,7 +310,7 @@ fn blocks<'a, I: Iterator<Item = Event<'a>>>(events: &mut Peekable<I>) -> Vec<Bl
         match event {
             Event::End(_) => break,
             Event::Rule => out.push(Block::Rule),
-            event if starts_block(&event) => out.extend(block(event, events)),
+            event if starts_block(&event) => out.push(block(event, events)),
             // The text of a tight list item has no paragraph around it.
             event => out.push(Block::Paragraph(inlines(Some(event), events))),
         }
@@ -319,12 +318,9 @@ fn blocks<'a, I: Iterator<Item = Event<'a>>>(events: &mut Peekable<I>) -> Vec<Bl
     out
 }
 
-/// The block that starts with this event. The metadata at the start of a file is not part of the letter.
-fn block<'a, I: Iterator<Item = Event<'a>>>(
-    start: Event,
-    events: &mut Peekable<I>,
-) -> Option<Block> {
-    Some(match start {
+/// The block that starts with this event
+fn block<'a, I: Iterator<Item = Event<'a>>>(start: Event, events: &mut Peekable<I>) -> Block {
+    match start {
         Event::Start(Tag::Heading { level, .. }) => {
             Block::Heading(level as u8, inlines(None, events))
         }
@@ -333,12 +329,8 @@ fn block<'a, I: Iterator<Item = Event<'a>>>(
             start,
             items: items(events),
         },
-        Event::Start(Tag::MetadataBlock(_)) => {
-            inlines(None, events);
-            return None;
-        }
         _ => Block::Paragraph(inlines(None, events)),
-    })
+    }
 }
 
 fn items<'a, I: Iterator<Item = Event<'a>>>(events: &mut Peekable<I>) -> Vec<Vec<Block>> {
@@ -677,7 +669,7 @@ mod tests {
     #[test]
     fn reads_every_kind_of_block() {
         let blocks = parse(
-            "---\ntitle: x\n---\n\n## Title\n\none\ntwo\\\nthree\n\n> quoted\n\n***\n\n    code\n\n<div>\nhtml\n</div>\n\n3. first\n4. second",
+            "## Title\n\none\ntwo\\\nthree\n\n> quoted\n\n***\n\n    code\n\n<div>\nhtml\n</div>\n\n3. first\n4. second",
         );
         assert_eq!(blocks[0], Block::Heading(2, vec![text("Title")]));
         assert_eq!(
@@ -818,6 +810,18 @@ mod tests {
             picture("a.jpg", "", "say \"x\""),
             "![](a.jpg \"say \\\"x\\\"\")"
         );
+    }
+
+    #[test]
+    fn keeps_text_between_lines_of_dashes() {
+        let read = plain(&parse("one\n\n---\ntwo\n---\n\nthree"), false);
+        assert_eq!(read, "one\n\ntwo\n\nthree");
+    }
+
+    #[test]
+    fn leaves_a_note_inside_html_as_text() {
+        let placed = place_pictures("<!-- todo\n\n[Bild: a]", &["a.jpg".into()], &mut vec![]);
+        assert!(plain(&parse(&placed), false).contains("a.jpg"));
     }
 
     #[test]

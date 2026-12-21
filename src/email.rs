@@ -211,7 +211,10 @@ fn header(text: &str) -> String {
     if text.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
         return text.into();
     }
-    let clean: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+    let clean: Vec<char> = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     clean
         .chunks(10)
         .map(|part| {
@@ -460,7 +463,8 @@ mod tests {
     #[test]
     fn keeps_the_lines_of_a_mail_short() {
         assert_eq!(header("Hi ~ you"), "Hi ~ you");
-        assert_eq!(header("Gr\u{fc}\u{df}e\n"), "=?UTF-8?B?R3LDvMOfZQ==?=");
+        assert_eq!(header("Gr\u{fc}\u{df}e"), "=?UTF-8?B?R3LDvMOfZQ==?=");
+        assert_eq!(header("a\nb"), "=?UTF-8?B?YSBi?=");
         let lines = wrapped(&[0; 100]);
         let lines: Vec<usize> = lines.split("\r\n").map(str::len).collect();
         assert_eq!(lines, [76, 60]);

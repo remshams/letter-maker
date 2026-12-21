@@ -3,9 +3,6 @@
 # --all tests every line. The checks run in copies outside of this checkout, which stay there so that the next run is fast.
 set -euo pipefail
 
-# Set to 1 when the tests catch all mutants.
-MUTANTS_BLOCK=0
-
 commit=HEAD all=0
 for argument in "$@"; do
     if [ "$argument" = --all ]; then all=1; else commit=$argument; fi
@@ -104,9 +101,7 @@ done
 echo "All checks: ${SECONDS}s"
 if [ $result = 0 ]; then
     echo "$commit" >>"$work/passed"
-elif [ $MUTANTS_BLOCK = 1 ]; then
+else
     echo "The tests did not notice the changes above. Add tests that do." >&2
     exit 1
-else
-    echo "The tests did not notice the changes above. This does not stop the push yet."
 fi

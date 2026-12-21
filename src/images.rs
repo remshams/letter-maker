@@ -1,10 +1,10 @@
 //! Reads pictures and SVG drawings, crops them and saves them in the size that an output needs.
-use std::{fs, io::Cursor, path::Path, sync::Arc};
+use std::{borrow::Cow, fs, io::Cursor, path::Path, sync::Arc};
 
 use anyhow::{Context, Result, anyhow, bail};
 use image::{
-    DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage, codecs::jpeg::JpegEncoder,
-    imageops::FilterType,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgba, RgbaImage,
+    codecs::jpeg::JpegEncoder, imageops::FilterType,
 };
 use resvg::{tiny_skia, usvg};
 
@@ -35,22 +35,10 @@ pub fn open(path: &Path, width: u32) -> Result<DynamicImage> {
         .to_string_lossy()
         .to_lowercase();
     if !path.is_file() {
-        let folder = path.parent().unwrap_or(Path::new("."));
-        let mut names: Vec<_> = fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
         bail!(
             "cannot find the picture {}. Files in that folder: {}",
             path.display(),
-            if names.is_empty() {
-                "none".into()
-            } else {
-                names.join(", ")
-            }
+            neighbors(path)
         );
     }
     match kind.as_str() {
@@ -59,22 +47,40 @@ pub fn open(path: &Path, width: u32) -> Result<DynamicImage> {
             "{} is an iPhone picture in HEIC format. Convert it to JPEG first. On a Mac: sips -s format jpeg in.heic --out out.jpg",
             path.display()
         ),
-        _ => {
-            let mut decoder = ImageReader::open(path)?
-                .with_guessed_format()?
-                .into_decoder()
-                .with_context(|| {
-                    format!(
-                        "cannot read the picture {}. Use JPEG, PNG, WebP, GIF or SVG",
-                        path.display()
-                    )
-                })?;
-            let orientation = decoder.orientation()?;
-            let mut image = DynamicImage::from_decoder(decoder)?;
-            image.apply_orientation(orientation);
-            Ok(image)
-        }
+        _ => photo(path),
     }
+}
+
+/// The names of the files next to `path`
+fn neighbors(path: &Path) -> String {
+    let mut names: Vec<_> = fs::read_dir(path.parent().unwrap_or(Path::new(".")))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        "none".into()
+    } else {
+        names.join(", ")
+    }
+}
+
+fn photo(path: &Path) -> Result<DynamicImage> {
+    let mut decoder = ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()
+        .with_context(|| {
+            format!(
+                "cannot read the picture {}. Use JPEG, PNG, WebP, GIF or SVG",
+                path.display()
+            )
+        })?;
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 fn drawing(path: &Path, width: u32) -> Result<DynamicImage> {
@@ -110,11 +116,7 @@ pub fn crop(image: DynamicImage, slot: &Slot) -> DynamicImage {
         return image;
     };
     let (width, height) = (image.width() as f64, image.height() as f64);
-    let (w, h) = if width / height > ratio {
-        (height * ratio, height)
-    } else {
-        (width, width / ratio)
-    };
+    let (w, h) = (width.min(height * ratio), height.min(width / ratio));
     let at = |free: f64, focus: f64| (free * focus.clamp(0.0, 1.0)).round() as u32;
     image.crop_imm(
         at(width - w, slot.focus[0]),
@@ -138,40 +140,44 @@ pub fn flatten(image: &DynamicImage, color: &str) -> DynamicImage {
 
 /// Saves as PNG where that is about as small, because it keeps plain colors exact. Everything else becomes a JPEG.
 pub fn encode(image: &DynamicImage, most: u32) -> Result<Encoded> {
-    let small;
-    let image = if image.width() > most {
-        small = image.resize(most, u32::MAX, FilterType::Lanczos3);
-        &small
-    } else {
-        image
-    };
-    let (width, height) = (image.width(), image.height());
+    let image = shrink(image, most);
     let clear = image.to_rgba8().pixels().any(|pixel| pixel[3] < 255);
-    let mut png = Vec::new();
-    if clear {
-        image.clone()
-    } else {
-        DynamicImage::ImageRgb8(image.to_rgb8())
-    }
-    .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)?;
+    let png = png(&image, clear)?;
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 86).encode_image(&image.to_rgb8())?;
-    let keep_png = clear || png.len() < jpeg.len() * 5 / 4;
-    Ok(if keep_png {
-        Encoded {
-            bytes: png,
-            extension: "png",
-            width,
-            height,
-        }
+    let (bytes, extension) = if clear || is_about_as_small(png.len(), jpeg.len()) {
+        (png, "png")
     } else {
-        Encoded {
-            bytes: jpeg,
-            extension: "jpg",
-            width,
-            height,
-        }
+        (jpeg, "jpg")
+    };
+    Ok(Encoded {
+        bytes,
+        extension,
+        width: image.width(),
+        height: image.height(),
     })
+}
+
+fn shrink(image: &DynamicImage, most: u32) -> Cow<'_, DynamicImage> {
+    if image.width() > most {
+        Cow::Owned(image.resize(most, u32::MAX, FilterType::Lanczos3))
+    } else {
+        Cow::Borrowed(image)
+    }
+}
+
+fn png(image: &DynamicImage, clear: bool) -> Result<Vec<u8>> {
+    let mut png = Cursor::new(Vec::new());
+    if clear {
+        image.write_to(&mut png, ImageFormat::Png)?;
+    } else {
+        image.to_rgb8().write_to(&mut png, ImageFormat::Png)?;
+    }
+    Ok(png.into_inner())
+}
+
+fn is_about_as_small(png: usize, jpeg: usize) -> bool {
+    png < jpeg * 5 / 4
 }
 
 #[cfg(test)]

@@ -96,7 +96,8 @@ struct Reader<'n> {
     warnings: Vec<String>,
     markdown: Vec<String>,
     plain: Vec<String>,
-    in_list: bool,
+    /// The levels in Word of the last item and the items around it. Empty when the text does not end with a list.
+    list: Vec<usize>,
 }
 
 pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
@@ -120,10 +121,10 @@ pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
         styles: styles(&mut archive),
         bullets: bullets(&mut archive),
         images: Vec::new(),
-        warnings: other_parts(&mut archive),
+        warnings: [other_parts(&mut archive), other_content(&tree)].concat(),
         markdown: Vec::new(),
         plain: Vec::new(),
-        in_list: false,
+        list: Vec::new(),
     };
     reader.blocks(body);
     let images = images(&mut archive, &reader.images, &mut reader.warnings);
@@ -158,6 +159,19 @@ fn other_parts(archive: &mut Archive) -> Vec<String> {
             .iter()
             .any(|name| name.starts_with(start) && has_text(name))
     })
+    .map(|(_, what)| format!("the document has {what}, which was not imported"))
+    .collect()
+}
+
+/// A warning for each kind of content in the document that is not imported
+fn other_content(tree: &Document) -> Vec<String> {
+    [
+        ("sym", "symbols"),
+        ("textpath", "WordArt"),
+        ("altChunk", "another document inside"),
+    ]
+    .into_iter()
+    .filter(|(tag, _)| tree.descendants().any(|node| node.has_tag_name_local(tag)))
     .map(|(_, what)| format!("the document has {what}, which was not imported"))
     .collect()
 }
@@ -259,9 +273,8 @@ impl<'i> Reader<'_> {
                         .push("a table was imported as single paragraphs".into());
                     self.blocks(node);
                 }
-                "tr" | "tc" | "sdt" | "sdtContent" | "ins" | "moveTo" | "customXml" => {
-                    self.blocks(node)
-                }
+                "tr" | "tc" | "sdt" | "sdtContent" | "ins" | "moveTo" | "customXml"
+                | "smartTag" => self.blocks(node),
                 _ => {}
             }
         }
@@ -343,15 +356,23 @@ impl<'i> Reader<'_> {
         if markdown.is_empty() {
             return;
         }
-        let was_in_list = std::mem::replace(&mut self.in_list, matches!(kind, Kind::Item { .. }));
+        let mut levels = std::mem::take(&mut self.list);
         // Items of one list have no empty line between them.
-        let gap = if was_in_list && self.in_list {
-            "\n"
-        } else {
-            "\n\n"
+        let mut gap = "\n\n";
+        let markdown = match *kind {
+            Kind::Heading(level) => text::heading(level, markdown),
+            Kind::Item { bullet, depth } => {
+                if !levels.is_empty() {
+                    gap = "\n";
+                }
+                // Word can skip a level, but Markdown would read such an item as code.
+                levels.retain(|level| *level < depth);
+                self.list = [levels, vec![depth]].concat();
+                item(bullet, self.list.len() - 1, markdown)
+            }
+            Kind::Text => markdown.to_string(),
         };
-        self.markdown
-            .push(format!("{gap}{}", kind.markdown(markdown)));
+        self.markdown.push(format!("{gap}{markdown}"));
     }
 
     /// Collects the text and pictures of a paragraph. The content of text boxes goes into `boxes`.
@@ -421,16 +442,6 @@ impl<'i> Reader<'_> {
     }
 }
 
-impl Kind {
-    fn markdown(&self, content: &str) -> String {
-        match self {
-            Kind::Heading(level) => text::heading(*level, content),
-            Kind::Item { bullet, depth } => item(*bullet, *depth, content),
-            Kind::Text => content.to_string(),
-        }
-    }
-}
-
 fn item(bullet: bool, depth: usize, markdown: &str) -> String {
     let indent = "   ".repeat(depth);
     let marker = if bullet { "-  " } else { "1. " };
@@ -442,18 +453,18 @@ fn item(bullet: bool, depth: usize, markdown: &str) -> String {
 fn characters<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     match node.tag_name().name() {
         "t" => Some(node.text().unwrap_or("")),
-        "tab" => Some(" "),
+        "tab" | "ptab" => Some(" "),
         "noBreakHyphen" => Some("\u{2011}"),
         "br" | "cr" => Some(line_break(attr(node, "type"))),
         _ => None,
     }
 }
 
-/// Page and column breaks have no meaning in a letter.
+/// Page and column breaks have no meaning in a letter, but they stand between two words.
 fn line_break(kind: Option<&str>) -> &'static str {
     match kind {
         None | Some("textWrapping") => "\n",
-        _ => "",
+        _ => " ",
     }
 }
 
@@ -787,9 +798,9 @@ mod tests {
     #[test]
     fn reads_special_characters() {
         let read = document(
-            r#"<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:noBreakHyphen/><w:t>c</w:t><w:br w:type="page"/><w:br w:type="textWrapping"/><w:t>1. d</w:t><w:cr/></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:noBreakHyphen/><w:t>c</w:t><w:br w:type="page"/><w:t>x</w:t><w:ptab/><w:t>y</w:t><w:br w:type="textWrapping"/><w:t>1. d</w:t><w:cr/></w:r></w:p>"#,
         );
-        assert_eq!(read.markdown, "a b\u{2011}c\\\n1\\. d\n");
+        assert_eq!(read.markdown, "a b\u{2011}c x y\\\n1\\. d\n");
     }
 
     #[test]
@@ -843,6 +854,28 @@ mod tests {
     }
 
     #[test]
+    fn keeps_items_that_skip_a_level() {
+        let item = |depth: &str| {
+            let list =
+                format!(r#"<w:numPr><w:ilvl w:val="{depth}"/><w:numId w:val="1"/></w:numPr>"#);
+            with(&list, &run("", depth))
+        };
+        let body = [
+            item("0"),
+            item("2"),
+            item("2"),
+            item("1"),
+            paragraph("x"),
+            item("2"),
+        ];
+        let read = document(&body.concat());
+        assert_eq!(
+            read.markdown,
+            "-  0\n   -  2\n   -  2\n   -  1\n\nx\n\n-  2\n"
+        );
+    }
+
+    #[test]
     fn reads_lists_that_come_from_a_style() {
         let item = |style: &str| with(&format!(r#"<w:pStyle w:val="{style}"/>"#), &run("", "x"));
         let read = document(&[item("List Bullet 2"), item("List Number")].concat());
@@ -867,6 +900,22 @@ mod tests {
         let read = document(&(table + &more));
         assert_eq!(read.plain, "a\n\nb\n\nc\n\nd\n\ne");
         assert_eq!(read.warnings.len(), 2);
+    }
+
+    #[test]
+    fn warns_about_other_content() {
+        let read = document(&format!(
+            "<w:smartTag>{}</w:smartTag><w:sym/><w:sym/><w:altChunk/>",
+            paragraph("a")
+        ));
+        assert_eq!(read.plain, "a");
+        assert_eq!(
+            read.warnings,
+            [
+                "the document has symbols, which was not imported",
+                "the document has another document inside, which was not imported"
+            ]
+        );
     }
 
     #[test]
@@ -981,14 +1030,18 @@ mod tests {
         #[test]
         fn reading_changes_no_word(paragraphs in prop::collection::vec((
             prop::sample::select(vec!["", "Title", "List Bullet", "List Number"]),
+            prop::option::of(0..4),
             prop::collection::vec((
                 prop::sample::select(vec!["", "<w:b/>", "<w:i/>", "<w:b/><w:i/>"]),
                 "([ -%'-;=?-~äöüß„“–]|&amp;|&lt;|&gt;|</w:t><w:br/><w:t>){0,12}",
             ), 0..5),
         ), 0..5)) {
-            let body: String = paragraphs.iter().map(|(style, runs)| {
+            let body: String = paragraphs.iter().map(|(style, depth, runs)| {
                 let runs: String = runs.iter().map(|(look, text)| run(look, text)).collect();
-                with(&format!(r#"<w:pStyle w:val="{style}"/>"#), &runs)
+                let list = depth.map_or(String::new(), |depth| {
+                    format!(r#"<w:numPr><w:ilvl w:val="{depth}"/><w:numId w:val="1"/></w:numPr>"#)
+                });
+                with(&format!(r#"<w:pStyle w:val="{style}"/>{list}"#), &runs)
             }).collect();
             let read = document(&body);
             let back = text::plain(&text::parse(&read.markdown), false);

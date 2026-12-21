@@ -27,7 +27,7 @@ form a circle.
 A new dependency needs a visible change to the diagram, so it shows up in the review,
 and the diagram cannot become outdated. The test only sees dependencies between modules
 of this program that the code names with `crate::`, not which module may use an external
-library. It refuses paths with `super::`, except `super::*` in unit tests. Files in a folder count as one module, so the test does not check how they use
-each other.
+library. It refuses paths with `super::`, except `super::*` in unit tests. Every file is a
+module, also in a folder, so every module needs a name of its own.
 
 Use separate crates when the program grows so much that one crate is slow to build.

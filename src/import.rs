@@ -165,7 +165,7 @@ pub fn read(file: &Path, names: &[String]) -> Result<Source> {
                 }
                 match (lines.as_slice(), lines[0].split_once(' ')) {
                     ([_], Some((marks @ ("#" | "##" | "###"), title))) => {
-                        markdown.push(format!("{marks} {}", text::escape(title.trim())));
+                        markdown.push(text::heading(marks.len(), &text::escape(title.trim())));
                         plain.push(title.trim().to_string());
                     }
                     _ => {
@@ -241,6 +241,8 @@ fn take_subject(source: &mut Source) {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -287,5 +289,61 @@ mod tests {
             "![](images/top.png \"full centered\")\n\nDear all,\n\n![](images/cookies.jpg \"medium centered\")\n\nbye\\\nAnna\n"
         );
         assert_eq!(source.plain, "Dear all,\n\nbye\nAnna");
+    }
+
+    fn source(name: &str, content: &str) -> Result<Source> {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(name);
+        fs::write(&file, content).unwrap();
+        read(&file, &["cookies.jpg".into()])
+    }
+
+    #[test]
+    fn reads_a_markdown_file() {
+        let source = source(
+            "a.MD",
+            "\u{feff}Subject: Hi\n\n**Dear** all\r[Bild: cookies]\n![](cookies.jpg)",
+        )
+        .unwrap();
+        assert_eq!(source.subject, "Hi");
+        assert_eq!(
+            source.markdown,
+            "**Dear** all\n\n![](images/cookies.jpg \"medium centered\")\n\n![](images/cookies.jpg)"
+        );
+        assert_eq!(source.plain, "Dear all");
+    }
+
+    #[test]
+    fn warns_about_notes() {
+        let source = source("a.txt", "a [Bild: cookies] b\n[Bild: cookies, smal]").unwrap();
+        assert_eq!(source.warnings.len(), 2);
+    }
+
+    #[test]
+    fn keeps_a_first_line_with_a_colon() {
+        let source = source("a.txt", "Subjects: a\nb").unwrap();
+        assert_eq!(source.subject, "");
+        assert_eq!(source.plain, "Subjects: a\nb");
+    }
+
+    #[test]
+    fn says_why_a_file_cannot_be_read() {
+        let error = |name: &str| source(name, " ").err().unwrap().to_string();
+        assert!(error("a.doc").contains("Save it as .docx first"));
+        assert!(error("a.pdf").contains("cannot read .pdf files"));
+        assert!(error("a.txt").contains("there is no text in"));
+        let missing = |name: &str| read(Path::new(name), &[]).err().unwrap().to_string();
+        assert_eq!(missing("no/a.docx"), "cannot find no/a.docx");
+        assert_eq!(missing("no/a.txt"), "cannot read no/a.txt");
+    }
+
+    proptest! {
+        #[test]
+        fn reading_text_changes_no_word(text in "([ -~äöü\n]|\\[Bild: a\\]\n|&[a-z]{2,4};|# |- |\n\n){0,25}") {
+            if let Ok(source) = source("a.txt", &text) {
+                let back = text::plain(&text::parse(&source.markdown), false);
+                prop_assert_eq!(docx::words(&back), docx::words(&source.plain));
+            }
+        }
     }
 }

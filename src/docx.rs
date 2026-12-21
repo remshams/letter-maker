@@ -464,17 +464,11 @@ fn item(bullet: bool, depth: usize, markdown: &str) -> String {
 
 fn is_ignored(node: Node) -> bool {
     // Word writes an emoji as symEx, and as text only in the older copy.
-    let is_emoji = || {
-        let copies = node
-            .parent()
-            .into_iter()
-            .flat_map(|node| node.descendants());
-        node.has_tag_name_local("Fallback")
-            && copies
-                .into_iter()
-                .any(|node| node.has_tag_name_local("symEx"))
-    };
-    IGNORED.contains(&node.tag_name().name()) && !is_emoji()
+    let is_emoji = node.has_tag_name_local("Fallback")
+        && node
+            .prev_siblings()
+            .any(|newer| child(newer, "symEx").is_some());
+    IGNORED.contains(&node.tag_name().name()) && !is_emoji
 }
 
 /// The text that an element stands for
@@ -939,6 +933,16 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_text_box_with_an_emoji_once() {
+        let emoji = "<w:p><w:r><w:t>Party </w:t><mc:AlternateContent><mc:Choice><w:symEx/></mc:Choice><mc:Fallback><w:t>😊</w:t></mc:Fallback></mc:AlternateContent></w:r></w:p>";
+        let text = format!("<w:txbxContent>{emoji}</w:txbxContent>");
+        let read = document(&format!(
+            "<w:p><w:r><mc:AlternateContent><mc:Choice>{text}</mc:Choice><mc:Fallback>{text}</mc:Fallback></mc:AlternateContent></w:r></w:p>"
+        ));
+        assert_eq!(read.plain, "Party 😊");
+    }
+
+    #[test]
     fn warns_about_other_content() {
         let read = document(&format!(
             "<w:smartTag>{}</w:smartTag><w:sym/><w:sym/><w:altChunk/><w:del><w:chart/></w:del>",
@@ -965,7 +969,10 @@ mod tests {
         let read = document_with(&paragraph("a"), &parts);
         assert_eq!(
             read.warnings,
-            [not_imported("footnotes"), not_imported("a page header")]
+            [
+                "not imported from the document: footnotes. If the letter needs it, write it into the normal text of the document and import that into a new folder.",
+                &not_imported("a page header")
+            ]
         );
     }
 

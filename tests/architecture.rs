@@ -108,7 +108,7 @@ fn paths(source: TokenStream, shortest: usize) -> Vec<Vec<String>> {
 }
 
 /// The module of the program that a path in `from` leads to, if it leads to another one.
-/// A path starts at the root with `crate`, else at `from` or, after `use crate::a`, at the root.
+/// A path starts at the root with `crate`, else at `from`, at its parent after `use super::*`, or at the root after `use crate::a`.
 /// Items in `main` count as no module: `crate::{a as b}` would else lead to `main` through `as` and `b`.
 fn target(modules: &BTreeSet<Module>, from: &[String], path: &[String]) -> Option<Module> {
     assert!(
@@ -120,12 +120,16 @@ fn target(modules: &BTreeSet<Module>, from: &[String], path: &[String]) -> Optio
         "crate" => deepest(modules, &[], &path[1..]),
         "self" => deepest(modules, from, &path[1..]),
         _ => {
-            let inside = deepest(modules, from, path);
-            if inside.len() > from.len() {
-                inside
-            } else {
-                deepest(modules, &[], path)
-            }
+            let parent = &from[..from.len().saturating_sub(1)];
+            let starts = [from, parent, &[]];
+            let found = starts
+                .iter()
+                .map(|start| (start.len(), deepest(modules, start, path)));
+            found
+                .filter(|(start, found)| found.len() > *start)
+                .map(|(_, found)| found)
+                .next()
+                .unwrap_or_default()
         }
     };
     (found != from && !found.is_empty()).then_some(found)
@@ -287,7 +291,7 @@ fn finds_the_modules_in_every_kind_of_path() {
 
 #[test]
 fn leads_to_the_deepest_module_but_not_back() {
-    let modules: BTreeSet<Module> = ["main", "a", "a::b"]
+    let modules: BTreeSet<Module> = ["main", "a", "a::b", "a::c", "c"]
         .iter()
         .map(|name| module(name))
         .collect();
@@ -301,6 +305,8 @@ fn leads_to_the_deepest_module_but_not_back() {
     assert_eq!(target("main", "crate::f"), None);
     assert_eq!(target("a::b", "a::f"), Some("a".into()));
     assert_eq!(target("a", "std::f"), None);
+    // After `use super::*`, a module can name the modules beside it.
+    assert_eq!(target("a::b", "c::f"), Some("c".into()));
 }
 
 #[test]

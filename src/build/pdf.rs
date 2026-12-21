@@ -92,7 +92,9 @@ impl Typst<'_> {
                     let picture = &self.pictures[i];
                     // An email pixel is 0.75 points.
                     let width = match width.unwrap_or(Width::Pixels(picture.width)) {
-                        Width::Pixels(width) => (width.min(536) as f64 * 0.75).min(self.column),
+                        Width::Pixels(width) => {
+                            (width.min(text::WIDEST) as f64 * 0.75).min(self.column)
+                        }
                         Width::Share(share) => self.column * share,
                     };
                     let width = width.min(TALLEST * picture.width as f64 / picture.height as f64);

@@ -55,7 +55,7 @@ A picture in `content.md` looks like this: `![Signature of Anna](images/signatur
 | Field | Values |
 |---|---|
 | `subject` | The email subject. Suggest one if it is empty. |
-| `language` | `de`, `en`, ... |
+| `language` | A language code, with a hyphen before the country: `de`, `en`, `en-US` |
 | `outputs` | Any of `email`, `html`, `pdf`, `markdown` |
 | `layout` | `top` (picture above), `top-bottom` (above and below), `side` (picture on the left) |
 | `attach_pdf` | `true` attaches the PDF to the email |

@@ -99,10 +99,13 @@ fn takes_the_pictures_out_of_a_word_file() {
     assert!(stdout.contains("Subject: none found, set it in letter.json\n"));
     assert!(stdout.contains("Pictures in job/images:\n  sun.png\n"));
     assert!(stdout.contains("WARNING: a table was imported as single paragraphs\n"));
-    assert_eq!(
-        fs::read_to_string(folder.path().join("job/images/sun.png")).unwrap(),
-        "sun"
-    );
+    let picture = folder.path().join("job/images/sun.png");
+    assert_eq!(fs::read_to_string(&picture).unwrap(), "sun");
+
+    let picture = picture.to_str().unwrap();
+    let (code, _, stderr) = run(folder.path(), &["import", "a.docx", picture, "--job", "b"]);
+    assert_eq!(code, 1);
+    assert!(stderr.starts_with("ERROR: two pictures have the name sun.png."));
 }
 
 #[test]
@@ -128,17 +131,17 @@ fn stops_when_two_pictures_have_the_same_name() {
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("a.txt"), "Hi").unwrap();
     fs::create_dir(folder.path().join("c")).unwrap();
-    for file in ["a.jpg", "b.jpg", "c/b.jpg"] {
+    for file in ["a.jpg", "B.jpg", "c/b.jpg"] {
         fs::write(folder.path().join(file), file).unwrap();
     }
     let arguments = [
-        "import", "a.txt", "a.jpg", "b.jpg", "c/b.jpg", "--job", "job",
+        "import", "a.txt", "a.jpg", "B.jpg", "c/b.jpg", "--job", "job",
     ];
     let (code, _, stderr) = run(folder.path(), &arguments);
     assert_eq!(code, 1);
     assert_eq!(
         stderr,
-        "ERROR: two pictures have the name b.jpg. Rename one of them, also in the text.\n"
+        "ERROR: two pictures have the name b.jpg. If they are the same, for example because the Word file holds it too, leave one out. Otherwise rename one, also in the text.\n"
     );
 }
 

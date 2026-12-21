@@ -140,7 +140,6 @@ fn report_pictures(job: &Path, used: &[String]) -> Result<()> {
 /// `names` are the pictures that the user supplied.
 pub fn read(file: &Path, names: &[String]) -> Result<Source> {
     let mut source = from_file(file, names)?;
-    take_subject(&mut source);
     // The notes on lines of their own are already pictures.
     source.warnings.extend(text::notes_inside(&source.plain));
     if source.plain.trim().is_empty() {
@@ -180,24 +179,39 @@ fn from_word(file: &Path, names: &[String]) -> Result<Source> {
         bail!("cannot find {}", file.display());
     }
     let document = docx::read(file, names)?;
-    Ok(Source {
+    let source = Source {
         markdown: document.markdown,
         plain: document.plain,
         images: document.images,
         warnings: document.warnings,
         ..Source::default()
-    })
+    };
+    Ok(without_subject(source))
 }
 
 fn from_markdown(markdown: &str, names: &[String]) -> Source {
     let mut warnings = Vec::new();
-    let markdown = text::place_pictures(markdown, names, &mut warnings);
-    Source {
+    let letter = after_settings(markdown);
+    if letter.is_some() {
+        warnings.push("the lines between --- at the start of the file are settings of another program, so they were not imported. If they belong to the letter, remove both --- and import the file again into a new folder.".into());
+    }
+    let markdown = text::place_pictures(letter.unwrap_or(markdown), names, &mut warnings);
+    let mut source = without_subject(Source {
         plain: text::plain(&text::parse(&markdown), false),
         markdown,
         warnings,
         ..Source::default()
-    }
+    });
+    // Markdown can read the next line differently when the subject is gone.
+    source.plain = text::plain(&text::parse(&source.markdown), false);
+    source
+}
+
+/// The text behind settings like "title: Party" that note programs write between two lines of dashes
+fn after_settings(markdown: &str) -> Option<&str> {
+    let (settings, letter) = markdown.strip_prefix("---\n")?.split_once("\n---\n")?;
+    let (name, _) = settings.split_once(':')?;
+    (!name.contains(char::is_whitespace)).then_some(letter)
 }
 
 /// An empty line starts a paragraph, a single line break stays a line break. A paragraph like "# Title" is a heading.
@@ -215,12 +229,12 @@ fn from_text(text: &str, names: &[String]) -> Source {
             plain.push(lines);
         }
     }
-    Source {
+    without_subject(Source {
         markdown: markdown.join("\n\n") + "\n",
         plain: plain.join("\n\n"),
         warnings,
         ..Source::default()
-    }
+    })
 }
 
 /// The lines of each paragraph. A picture note is always a paragraph.
@@ -247,34 +261,33 @@ fn heading<'a>(lines: &[&'a str]) -> Option<(usize, &'a str)> {
 }
 
 /// A first line like "Betreff: Frohe Weihnachten" is the subject and not part of the letter.
-fn take_subject(source: &mut Source) {
-    let line = source
-        .plain
-        .trim_start()
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let Some((label, subject)) = line.split_once(':') else {
-        return;
-    };
-    if !matches!(label.trim().to_lowercase().as_str(), "betreff" | "subject") {
-        return;
-    }
-    source.subject = subject.trim().to_string();
-    source.plain = source.plain.trim_start()[line.len()..]
-        .trim_start()
-        .to_string();
+fn without_subject(source: Source) -> Source {
+    let mut lines: Vec<&str> = source.markdown.split('\n').collect();
     // A picture can stand above the subject.
-    let mut lines: Vec<&str> = source.markdown.trim_start().split('\n').collect();
-    if let Some(i) = lines
-        .iter()
-        .position(|line| !line.is_empty() && !line.starts_with("!["))
-    {
-        lines.remove(i);
+    let is_text = |line: &&str| !line.trim().is_empty() && !line.starts_with("![");
+    let Some(i) = lines.iter().position(is_text) else {
+        return source;
+    };
+    // The text can follow after a line break.
+    let line = lines[i].strip_suffix('\\').unwrap_or(lines[i]);
+    let line = text::plain(&text::parse(line), false);
+    let rest = source.plain.trim_start().strip_prefix(line.as_str());
+    let (Some(subject), Some(rest)) = (subject(&line), rest) else {
+        return source;
+    };
+    lines.remove(i);
+    Source {
+        markdown: lines.join("\n").trim_start().to_string(),
+        subject: subject.to_string(),
+        plain: rest.trim_start().to_string(),
+        ..source
     }
-    source.markdown = lines.join("\n").trim_start().to_string();
+}
+
+fn subject(line: &str) -> Option<&str> {
+    let (label, subject) = line.split_once(':')?;
+    let label = label.trim().to_lowercase();
+    matches!(label.as_str(), "betreff" | "subject").then_some(subject.trim())
 }
 
 #[cfg(test)]
@@ -354,6 +367,46 @@ mod tests {
     }
 
     #[test]
+    fn leaves_out_settings_with_a_warning() {
+        let source = source("a.md", "---\ntitle: x\n---\nSubject: Hi\n\nDear all").unwrap();
+        assert_eq!(source.subject, "Hi");
+        assert_eq!(source.markdown, "Dear all");
+        assert_eq!(source.plain, "Dear all");
+        assert!(source.warnings[0].contains("not imported"));
+    }
+
+    #[test]
+    fn keeps_text_between_dashes_at_the_start() {
+        for text in ["Dear all,\nthanks", "Dear all: thanks"] {
+            let source = source("a.md", &format!("---\n{text}\n---\n\nBye")).unwrap();
+            assert_eq!(source.plain, text.replace('\n', " ") + "\n\nBye");
+            assert!(source.warnings.is_empty());
+        }
+    }
+
+    #[test]
+    fn takes_only_one_line_as_the_subject() {
+        for (name, text) in [
+            ("a.md", "Subject: Hi\nDear all"),
+            ("a.md", "**Subject:** Hi  \nDear all"),
+            ("a.txt", "Subject: Hi\nDear all"),
+        ] {
+            let source = source(name, text).unwrap();
+            assert_eq!(source.subject, "Hi");
+            assert_eq!(source.markdown.trim(), "Dear all");
+            assert_eq!(source.plain, "Dear all");
+        }
+    }
+
+    #[test]
+    fn leaves_a_subject_beside_a_picture_in_the_text() {
+        let source = source("a.md", "![](cookies.jpg)Subject: Hi\n\nDear all").unwrap();
+        assert_eq!(source.subject, "");
+        assert_eq!(source.plain, "Subject: Hi\n\nDear all");
+        assert!(source.markdown.ends_with("Subject: Hi\n\nDear all"));
+    }
+
+    #[test]
     fn keeps_a_first_line_with_a_colon() {
         let source = source("a.txt", "Subjects: a\nb").unwrap();
         assert_eq!(source.subject, "");
@@ -379,8 +432,8 @@ mod tests {
 
     proptest! {
         #[test]
-        fn reading_text_changes_no_word(text in "([ -~äöü\n]|\\[Bild: a\\]\n|&[a-z]{2,4};|# |- |\n\n){0,25}") {
-            if let Ok(source) = source("a.txt", &text) {
+        fn reading_text_changes_no_word(name in "a\\.(txt|md)", text in "(Subject: )?([ -~äöü\n]|\\[Bild: a\\]\n|&[a-z]{2,4};|# |- |\n\n){0,25}") {
+            if let Ok(source) = source(&name, &text) {
                 let back = text::plain(&text::parse(&source.markdown), false);
                 prop_assert_eq!(text::words(&back), text::words(&source.plain));
             }

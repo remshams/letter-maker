@@ -1,5 +1,14 @@
 //! The text of a letter as blocks, read from Markdown. Every output is made from these blocks.
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use unicode_normalization::UnicodeNormalization;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Width {
+    /// Email pixels, 0.75 points in the PDF
+    Pixels(u32),
+    /// Part of the text width
+    Share(f64),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Inline {
@@ -8,8 +17,8 @@ pub enum Inline {
     Strong(Vec<Inline>),
     Emphasis(Vec<Inline>),
     Link(String, Vec<Inline>),
-    /// `width` is in email pixels and comes from the title: `![Signature](images/name.png "170")`
-    Image { file: String, alt: String, width: Option<u32> },
+    /// The look comes from the title: `![Signature](images/name.png "170")` or `"medium centered"`
+    Image { file: String, alt: String, width: Option<Width>, centered: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,8 +31,135 @@ pub enum Block {
 }
 
 pub fn parse(markdown: &str) -> Vec<Block> {
-    let events: Vec<Event> = Parser::new_ext(markdown, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS).collect();
+    let events: Vec<Event> = parser(markdown).collect();
     blocks(&mut events.into_iter().peekable())
+}
+
+fn parser(markdown: &str) -> Parser<'_> {
+    Parser::new_ext(markdown, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
+}
+
+/// The English name of a size or position. A number stays as it is.
+fn look_word(word: &str) -> Option<String> {
+    let word = word.trim().to_lowercase();
+    let name = match word.as_str() {
+        "small" | "klein" => "small",
+        "medium" | "mittel" => "medium",
+        "full" | "large" | "voll" | "groß" => "full",
+        "centered" | "centred" | "center" | "zentriert" | "mitte" => "centered",
+        "left" | "links" => "left",
+        _ => return word.parse::<u32>().ok().filter(|width| *width > 0).map(|width| width.to_string()),
+    };
+    Some(name.into())
+}
+
+/// Width and position from a picture title. Any other title is only a title.
+fn look(title: &str) -> (Option<Width>, bool) {
+    let Some(words) = title.split([' ', ',']).filter(|word| !word.is_empty()).map(look_word).collect::<Option<Vec<_>>>() else {
+        return (None, false);
+    };
+    let width = words.iter().find_map(|word| match word.as_str() {
+        "small" => Some(Width::Share(0.35)),
+        "medium" => Some(Width::Share(2.0 / 3.0)),
+        "full" => Some(Width::Share(1.0)),
+        word => word.parse().ok().map(Width::Pixels),
+    });
+    (width, words.iter().any(|word| word == "centered"))
+}
+
+/// A line like `[Picture: cookies.jpg, small]` as the name of the file and the title for the Markdown picture.
+/// Without a size or position the picture is medium and centered.
+pub fn note(line: &str) -> Option<(String, String)> {
+    let (label, mut rest) = line.trim().strip_prefix('[')?.strip_suffix(']')?.split_once(':')?;
+    if !matches!(label.trim().to_lowercase().as_str(), "picture" | "bild") {
+        return None;
+    }
+    let mut words = Vec::new();
+    // A comma can also be part of the file name.
+    while let Some((before, last)) = rest.rsplit_once(',') {
+        let Some(found) = last.split_whitespace().map(look_word).collect::<Option<Vec<_>>>() else { break };
+        words.extend(found);
+        rest = before;
+    }
+    let file = rest.trim().trim_matches(['"', '„', '“', '”']);
+    let size = words.iter().find(|word| !matches!(word.as_str(), "centered" | "left")).map_or("medium", |word| word);
+    let position = if words.iter().any(|word| word == "left") { "" } else { " centered" };
+    (!file.is_empty()).then(|| (file.to_string(), format!("{size}{position}")))
+}
+
+/// The supplied picture that a text means. The letter may differ in upper case, the folder or a missing file ending.
+fn supplied<'a>(file: &str, names: &'a [String]) -> Option<&'a String> {
+    // macOS can store "ä" as two characters.
+    let same = |name: &str| name.nfc().collect::<String>().to_lowercase();
+    let wanted = same(file.rsplit(['/', '\\']).next().unwrap_or(file));
+    names.iter().find(|name| same(name) == wanted).or_else(|| {
+        let mut found = names.iter().filter(|name| same(name).rsplit_once('.').is_some_and(|(stem, _)| stem == wanted));
+        found.next().filter(|_| found.next().is_none())
+    })
+}
+
+/// A picture as Markdown
+pub fn picture(file: &str, alt: &str, title: &str) -> String {
+    let file = if file.contains([' ', '(', ')']) { format!("<{file}>") } else { file.into() };
+    let title = if title.is_empty() { String::new() } else { format!(" \"{}\"", title.replace('"', "\\\"")) };
+    format!("![{}]({file}{title})", escape(alt).replace('\n', " "))
+}
+
+/// The Markdown for a line that is a picture note. A picture that was not supplied keeps its name, so that `build` stops there.
+pub fn note_picture(line: &str, names: &[String]) -> Option<String> {
+    let (file, title) = note(line)?;
+    let name = supplied(&file, names).map_or_else(|| file.rsplit(['/', '\\']).next().unwrap_or(&file), |name| name);
+    Some(picture(&format!("images/{name}"), "", &title))
+}
+
+/// Replaces the picture notes in a Markdown file and corrects the paths of the supplied pictures.
+pub fn place_pictures(markdown: &str, names: &[String]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for line in markdown.split('\n') {
+        // Some programs write \[ instead of [.
+        let Some(picture) = note_picture(&line.replace('\\', ""), names) else {
+            lines.push(line.into());
+            continue;
+        };
+        // The paragraph ends before the picture, so it needs no line break.
+        if let Some(last) = lines.last_mut().filter(|last| last.ends_with('\\')) {
+            last.pop();
+        }
+        lines.extend([String::new(), picture, String::new()]);
+    }
+    let mut out = lines.join("\n");
+
+    let mut changes = Vec::new();
+    let text = out.clone();
+    let mut events = parser(&text).into_offset_iter();
+    while let Some((event, range)) = events.next() {
+        let Event::Start(Tag::Image { dest_url, title, .. }) = event else { continue };
+        let mut alt = String::new();
+        for (event, _) in events.by_ref() {
+            match event {
+                Event::End(TagEnd::Image) => break,
+                Event::Text(part) | Event::Code(part) => alt += &part,
+                Event::SoftBreak => alt.push(' '),
+                _ => {}
+            }
+        }
+        if let Some(name) = supplied(&dest_url.replace("%20", " "), names) {
+            changes.push((range, picture(&format!("images/{name}"), &alt, &title)));
+        }
+    }
+    for (range, picture) in changes.into_iter().rev() {
+        out.replace_range(range, &picture);
+    }
+    out
+}
+
+/// True for a paragraph that holds nothing but a centered picture
+pub fn centered(inlines: &[Inline]) -> bool {
+    inlines.iter().all(|inline| match inline {
+        Inline::Image { .. } | Inline::Break => true,
+        Inline::Text(text) => text.trim().is_empty(),
+        _ => false,
+    }) && inlines.iter().any(|inline| matches!(inline, Inline::Image { centered: true, .. }))
 }
 
 type Events<'a> = std::iter::Peekable<std::vec::IntoIter<Event<'a>>>;
@@ -101,7 +237,8 @@ fn inlines(events: &mut Events) -> Vec<Inline> {
             Event::Start(Tag::Link { dest_url, .. }) => out.push(Inline::Link(dest_url.to_string(), inlines(events))),
             Event::Start(Tag::Image { dest_url, title, .. }) => {
                 let alt = plain_inlines(&inlines(events));
-                out.push(Inline::Image { file: dest_url.to_string(), alt, width: title.trim().parse().ok() });
+                let (width, centered) = look(&title);
+                out.push(Inline::Image { file: dest_url.to_string(), alt, width, centered });
             }
             Event::Start(_) => out.extend(inlines(events)),
             _ => {}
@@ -179,12 +316,12 @@ fn urls(inlines: &[Inline]) -> Vec<&str> {
         .collect()
 }
 
-/// Every picture that stands in the text.
-pub fn pictures(blocks: &[Block]) -> Vec<(String, Option<u32>)> {
-    fn inline(inlines: &[Inline], out: &mut Vec<(String, Option<u32>)>) {
+/// The files of all pictures in the text
+pub fn pictures(blocks: &[Block]) -> Vec<String> {
+    fn inline(inlines: &[Inline], out: &mut Vec<String>) {
         for item in inlines {
             match item {
-                Inline::Image { file, width, .. } => out.push((file.clone(), *width)),
+                Inline::Image { file, .. } => out.push(file.clone()),
                 Inline::Strong(inner) | Inline::Emphasis(inner) | Inline::Link(_, inner) => inline(inner, out),
                 _ => {}
             }
@@ -247,6 +384,38 @@ mod tests {
 
     #[test]
     fn reads_a_picture_with_a_width() {
-        assert_eq!(pictures(&parse("![Name](images/a.png \"170\")")), [("images/a.png".to_string(), Some(170))]);
+        assert_eq!(pictures(&parse("![Name](images/a.png \"170\")")), ["images/a.png"]);
+        assert_eq!(look("170"), (Some(Width::Pixels(170)), false));
+        assert_eq!(look("full centered"), (Some(Width::Share(1.0)), true));
+        assert_eq!(look("My small dog"), (None, false));
+    }
+
+    #[test]
+    fn reads_picture_notes() {
+        let read = |line| note(line).map(|(file, title)| format!("{file}|{title}"));
+        assert_eq!(read("[Picture: cookies.jpg]").unwrap(), "cookies.jpg|medium centered");
+        assert_eq!(read(" [bild: Anna, Paul.jpg, klein, links] ").unwrap(), "Anna, Paul.jpg|small");
+        assert_eq!(read("[Picture: a.jpg, 380]").unwrap(), "a.jpg|380 centered");
+        assert_eq!(read("[Picture: a.jpg, tiny]").unwrap(), "a.jpg, tiny|medium centered");
+        assert_eq!(read("[Foto: Anna Müller]"), None);
+        assert_eq!(read("See [Picture: a.jpg]"), None);
+        assert_eq!(read("[Picture: ]"), None);
+    }
+
+    #[test]
+    fn finds_the_supplied_picture() {
+        let names = ["Pla\u{308}tzchen.JPG", "a.jpg", "a.png"].map(String::from);
+        assert_eq!(supplied("plätzchen", &names), Some(&names[0]));
+        assert_eq!(supplied("fotos/a.png", &names), Some(&names[2]));
+        assert_eq!(supplied("a", &names), None);
+    }
+
+    #[test]
+    fn places_pictures_in_markdown() {
+        let names = ["my cookies.jpg".to_string()];
+        assert_eq!(
+            place_pictures("one\\\n\\[Picture: my cookies\\]\ntwo ![*Our* cat](pics/my%20cookies.jpg \"380\") and ![](other.jpg)", &names),
+            "one\n\n![](<images/my cookies.jpg> \"medium centered\")\n\ntwo ![Our cat](<images/my cookies.jpg> \"380\") and ![](other.jpg)"
+        );
     }
 }

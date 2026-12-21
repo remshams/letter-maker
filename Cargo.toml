@@ -19,6 +19,7 @@ typst = "0.15.1"
 typst-as-lib = "0.18.0"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
+unicode-normalization = "0.1.26"
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]

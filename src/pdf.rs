@@ -27,6 +27,9 @@ const NORMAL: f64 = 11.0;
 /// The tallest picture that fits on a page, in points
 const TALLEST: f64 = 700.0;
 
+/// So many letters fit on a line in every layout.
+const LONGEST: usize = 40;
+
 pub struct Pdf {
     pub bytes: Vec<u8>,
     pub pages: usize,
@@ -43,6 +46,19 @@ fn string(text: &str) -> String {
     )
 }
 
+/// Lets very long words continue on the next line. They would run off the page.
+fn breakable(text: &str) -> String {
+    let mut length = 0;
+    text.chars()
+        .flat_map(|c| {
+            length = if c.is_whitespace() { 0 } else { length + 1 };
+            let space = (length > 0 && length % LONGEST == 0).then_some('\u{200b}');
+            [Some(c), space]
+        })
+        .flatten()
+        .collect()
+}
+
 struct Typst<'a> {
     pictures: &'a [Picture],
     file: &'a dyn Fn(&str) -> Option<usize>,
@@ -55,7 +71,7 @@ impl Typst<'_> {
         inlines
             .iter()
             .map(|inline| match inline {
-                Inline::Text(text) => format!("#{};", string(text)),
+                Inline::Text(text) => format!("#{};", string(&breakable(text))),
                 Inline::Break => "#linebreak();".into(),
                 Inline::Strong(inner) => format!("#strong[{}];", self.inlines(inner)),
                 Inline::Emphasis(inner) => format!("#emph[{}];", self.inlines(inner)),
@@ -390,6 +406,16 @@ mod tests {
         for (most, pages, size) in [(3, 3, 12.5), (2, 2, 12.0), (1, 1, 10.5), (0, 2, 11.0)] {
             assert_eq!(fit(most, compile).unwrap(), ((), pages, size));
         }
+    }
+
+    #[test]
+    fn breaks_only_very_long_words() {
+        let word = "a".repeat(40);
+        assert_eq!(breakable(&word[1..]), word[1..]);
+        assert_eq!(
+            breakable(&format!("b {word}{word}c")),
+            format!("b {word}\u{200b}{word}\u{200b}c")
+        );
     }
 
     /// The text on a page in the order in which it is drawn

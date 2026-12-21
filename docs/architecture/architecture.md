@@ -59,7 +59,7 @@ flowchart TD
     main["main<br>src/main.rs<br>Reads the arguments, prints errors"]:::module
     import["import<br>src/import.rs<br>Starts a job from the original"]:::module
     build["build<br>src/build.rs<br>Writes the outputs of a job"]:::module
-    check["check<br>src/check.rs<br>Word check, contrast, missing characters"]:::module
+    check["check<br>src/check.rs<br>Word check, contrast, missing characters, email"]:::module
     docx["docx<br>src/docx.rs<br>Reads Word files"]:::module
     email["email<br>src/email.rs<br>Draws the email, writes the draft"]:::module
     pdf["pdf<br>src/pdf.rs<br>Draws the PDF with Typst"]:::module

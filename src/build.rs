@@ -56,13 +56,16 @@ pub fn run(job: &Path) -> Result<()> {
         }
     }
     let first = mail.len();
-    let files: Vec<String> = text::pictures(&blocks).into_iter().map(|(file, _)| file).collect();
+    let files: Vec<String> = text::pictures(&blocks);
     for (i, file) in files.iter().enumerate() {
         let image = images::open(&job.join(file), EMAIL)?;
         for (list, width) in [(&mut mail, EMAIL), (&mut print, PRINT)] {
             let image = images::encode(&image, width)?;
             list.push(Picture { name: format!("picture-{}.{}", i + 1, image.extension), image });
         }
+    }
+    for picture in unused(job, &files) {
+        warnings.push(format!("the picture {picture} is not in the letter. Ask the user where it belongs, unless it only shows the style."));
     }
     let find = |file: &str| files.iter().position(|known| known == file).map(|i| first + i);
 
@@ -137,5 +140,21 @@ fn original(job: &Path) -> Result<String> {
         let kind = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         ["docx", "txt", "text", "md", "markdown"].contains(&kind.as_str())
     });
-    Ok(import::read(&file.with_context(|| format!("{} does not hold the original text", folder.display()))?)?.plain)
+    Ok(import::read(&file.with_context(|| format!("{} does not hold the original text", folder.display()))?, &[])?.plain)
+}
+
+/// Pictures that are neither in the text nor, under any name, in the theme
+fn unused(job: &Path, used: &[String]) -> Vec<String> {
+    let list = |folder: &str| fs::read_dir(job.join(folder)).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_file()).collect::<Vec<_>>();
+    let used: Vec<_> = used.iter().filter_map(|file| job.join(file).canonicalize().ok()).collect();
+    let theme = list("theme");
+    let mut out: Vec<String> = list("images")
+        .iter()
+        .filter(|path| !path.canonicalize().is_ok_and(|path| used.contains(&path)))
+        .filter(|path| !theme.iter().any(|other| other.file_name() == path.file_name() || fs::read(other).ok() == fs::read(path).ok()))
+        .map(|path| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    out.sort();
+    out
 }

@@ -27,6 +27,7 @@ zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 proptest = "1.12.0"
 tempfile = "3.27.0"
+typst-library = "0.15.1"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

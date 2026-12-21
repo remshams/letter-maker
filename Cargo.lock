@@ -1403,6 +1403,7 @@ dependencies = [
  "ttf-parser",
  "typst-as-lib",
  "typst-layout",
+ "typst-library",
  "typst-pdf",
  "unicode-normalization",
  "zip",

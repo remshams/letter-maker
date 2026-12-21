@@ -10,7 +10,7 @@ use resvg::{tiny_skia, usvg};
 
 use crate::{
     build::fonts::FONTS,
-    config::{Artwork, Color},
+    config::{Artwork, Color, Layout, Slot},
 };
 
 /// A picture that is ready for an output
@@ -23,6 +23,18 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// The artwork of a slot, if the layout has that slot
+    pub fn of_slot(pictures: &[Picture], layout: Layout, slot: Slot) -> Option<&Picture> {
+        let is_slot = |picture: &&Picture| {
+            let stem = picture.name.rsplit_once('.').map_or("", |(stem, _)| stem);
+            stem == slot.name()
+        };
+        pictures
+            .iter()
+            .filter(|_| layout.slots().contains(&slot))
+            .find(is_slot)
+    }
+
     pub fn mime(&self) -> &'static str {
         if self.name.ends_with(".png") {
             "image/png"

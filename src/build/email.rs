@@ -91,14 +91,7 @@ pub fn html(
     let side = letter.layout == Layout::Side;
     let padding = if side { 32 } else { 52 };
     let space = WIDTH - 2 * padding - if side { SIDE } else { 0 };
-    let slot = |slot: Slot| {
-        pictures.iter().find(|picture| {
-            picture
-                .name
-                .rsplit_once('.')
-                .is_some_and(|(stem, _)| stem == slot.name())
-        })
-    };
+    let slot = |slot: Slot| Picture::of_slot(pictures, letter.layout, slot);
     let alt = |slot: Slot| {
         theme
             .images
@@ -106,7 +99,7 @@ pub fn html(
             .map_or(String::new(), |artwork| escape(&artwork.alt))
     };
     let row = |name: Slot| {
-        slot(name).filter(|_| letter.layout.slots().contains(&name)).map_or(String::new(), |picture| {
+        slot(name).map_or(String::new(), |picture| {
             format!("<tr><td><img src=\"{}\" width=\"{WIDTH}\" alt=\"{}\" style=\"display:block; width:100%; max-width:{WIDTH}px; height:auto; border:0;\"></td></tr>\n", picture.name, alt(name))
         })
     };
@@ -127,7 +120,7 @@ pub fn html(
             "<td class=\"gap\" width=\"{width}\" style=\"width:{width}px; font-size:1px;\">&nbsp;</td>"
         )
     };
-    let column = slot(Slot::Side).filter(|_| side).map_or(String::new(), |picture| {
+    let column = slot(Slot::Side).map_or(String::new(), |picture| {
         format!("<td class=\"side\" width=\"{SIDE}\" valign=\"top\" style=\"width:{SIDE}px;\"><img src=\"{}\" width=\"{SIDE}\" alt=\"{}\" style=\"display:block; width:{SIDE}px; height:auto; border:0;\"></td>", picture.name, alt(Slot::Side))
     });
     let line = |height: u32| {

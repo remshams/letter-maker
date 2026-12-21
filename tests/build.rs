@@ -108,7 +108,6 @@ fn parts(mail: &str) -> Vec<(String, Vec<u8>)> {
 #[test]
 fn makes_an_email_and_a_pdf() {
     let letter = Letter::new(TEXT, json!({"attach_pdf": true}));
-    letter.path("output");
     fs::create_dir(letter.path("output")).unwrap();
     letter.write("output/old.pdf", "old");
     let stdout = letter.build();
@@ -276,6 +275,8 @@ fn says_which_file_to_correct() {
         assert!(error.contains(expected), "{error}");
     };
     let content = letter.read("content.md");
+    fs::create_dir(letter.path("output")).unwrap();
+    letter.write("output/old.pdf", "old");
     letter.write("content.md", &content.replace("sun.png", "moon.png"));
     check("cannot find the picture job/images/moon.png. Files in that folder: sun.png");
     letter.write("content.md", &content);
@@ -304,4 +305,6 @@ fn says_which_file_to_correct() {
     check("\"outputs\" in letter.json is empty.");
     letter.write("letter.json", "{");
     check("job/letter.json is not valid");
+    // The old files stay until the new ones are ready.
+    assert_eq!(letter.outputs(), ["old.pdf"]);
 }

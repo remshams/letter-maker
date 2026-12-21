@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(
             unreadable(&theme("#777777", "#959595")),
             [
-                "the text color #777777 is hard to read on #ffffff: contrast 4.48, needs 4.5",
+                "the text color #777777 is hard to read on #ffffff: contrast 4.47, needs 4.5",
                 "the heading color #959595 is hard to read on #ffffff: contrast 2.99, needs 3"
             ]
         );

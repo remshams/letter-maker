@@ -136,6 +136,15 @@ pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
     })
 }
 
+/// Deleted text, formatting and the older copy of the same drawing
+const IGNORED: [&str; 6] = ["del", "moveFrom", "pPr", "rPr", "Fallback", "instrText"];
+
+fn not_imported(what: &str) -> String {
+    format!(
+        "not imported from the document: {what}. If the letter needs it, write it into the normal text of the document and import that into a new folder."
+    )
+}
+
 /// A warning for each kind of text outside of the document that is not imported
 fn other_parts(archive: &mut Archive) -> Vec<String> {
     let files: Vec<String> = archive.file_names().flatten().map(Into::into).collect();
@@ -159,7 +168,7 @@ fn other_parts(archive: &mut Archive) -> Vec<String> {
             .iter()
             .any(|name| name.starts_with(start) && has_text(name))
     })
-    .map(|(_, what)| format!("the document has {what}, which was not imported"))
+    .map(|(_, what)| not_imported(what))
     .collect()
 }
 
@@ -168,11 +177,17 @@ fn other_content(tree: &Document) -> Vec<String> {
     [
         ("sym", "symbols"),
         ("textpath", "WordArt"),
-        ("altChunk", "another document inside"),
+        ("altChunk", "another document inside it"),
+        ("relIds", "SmartArt"),
+        ("chart", "a chart"),
     ]
     .into_iter()
-    .filter(|(tag, _)| tree.descendants().any(|node| node.has_tag_name_local(tag)))
-    .map(|(_, what)| format!("the document has {what}, which was not imported"))
+    .filter(|(tag, _)| {
+        tree.descendants()
+            .filter(|node| node.has_tag_name_local(tag))
+            .any(|node| !node.ancestors().any(is_ignored))
+    })
+    .map(|(_, what)| not_imported(what))
     .collect()
 }
 
@@ -412,9 +427,7 @@ impl<'i> Reader<'_> {
 
     /// The look of the text in this element, or None if the text is not part of the letter
     fn look(&self, node: Node, parent: &Look) -> Option<Look> {
-        // Deleted text, formatting and the older copy of the same drawing
-        let ignored = ["del", "moveFrom", "pPr", "rPr", "Fallback", "instrText"];
-        if ignored.contains(&node.tag_name().name()) {
+        if is_ignored(node) {
             return None;
         }
         let mut look = parent.clone();
@@ -447,6 +460,21 @@ fn item(bullet: bool, depth: usize, markdown: &str) -> String {
     let marker = if bullet { "-  " } else { "1. " };
     let lines = markdown.replace('\n', &format!("\n{indent}   "));
     format!("{indent}{marker}{lines}")
+}
+
+fn is_ignored(node: Node) -> bool {
+    // Word writes an emoji as symEx, and as text only in the older copy.
+    let is_emoji = || {
+        let copies = node
+            .parent()
+            .into_iter()
+            .flat_map(|node| node.descendants());
+        node.has_tag_name_local("Fallback")
+            && copies
+                .into_iter()
+                .any(|node| node.has_tag_name_local("symEx"))
+    };
+    IGNORED.contains(&node.tag_name().name()) && !is_emoji()
 }
 
 /// The text that an element stands for
@@ -903,17 +931,25 @@ mod tests {
     }
 
     #[test]
+    fn reads_an_emoji() {
+        let read = document(
+            "<w:p><w:r><mc:AlternateContent><mc:Choice><w:symEx/></mc:Choice><mc:Fallback><w:t>😊</w:t></mc:Fallback></mc:AlternateContent></w:r></w:p>",
+        );
+        assert_eq!(read.plain, "😊");
+    }
+
+    #[test]
     fn warns_about_other_content() {
         let read = document(&format!(
-            "<w:smartTag>{}</w:smartTag><w:sym/><w:sym/><w:altChunk/>",
+            "<w:smartTag>{}</w:smartTag><w:sym/><w:sym/><w:altChunk/><w:del><w:chart/></w:del>",
             paragraph("a")
         ));
         assert_eq!(read.plain, "a");
         assert_eq!(
             read.warnings,
             [
-                "the document has symbols, which was not imported",
-                "the document has another document inside, which was not imported"
+                not_imported("symbols"),
+                not_imported("another document inside it")
             ]
         );
     }
@@ -929,10 +965,7 @@ mod tests {
         let read = document_with(&paragraph("a"), &parts);
         assert_eq!(
             read.warnings,
-            [
-                "the document has footnotes, which was not imported",
-                "the document has a page header, which was not imported"
-            ]
+            [not_imported("footnotes"), not_imported("a page header")]
         );
     }
 

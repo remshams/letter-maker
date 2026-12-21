@@ -1,2 +1,4 @@
 # Some mutants make a loop run forever. The default of 20 seconds would take most of the time.
 minimum_test_timeout = 5.0
+# No color has exactly the contrast that is needed.
+exclude_re = ["replace < with <= in unreadable"]

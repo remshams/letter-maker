@@ -98,7 +98,7 @@ pub struct Letter {
     #[serde(default)]
     pub attach_pdf: bool,
     /// The PDF text shrinks a little to fit on this many pages
-    #[serde(default = "one")]
+    #[serde(default = "one", deserialize_with = "at_least_one")]
     pub max_pages: NonZeroUsize,
     /// Only true when the user asked for other words than in the original
     #[serde(default)]
@@ -107,6 +107,11 @@ pub struct Letter {
 
 fn one() -> NonZeroUsize {
     NonZeroUsize::MIN
+}
+
+fn at_least_one<'de, D: serde::Deserializer<'de>>(pages: D) -> Result<NonZeroUsize, D::Error> {
+    NonZeroUsize::new(usize::deserialize(pages)?)
+        .ok_or_else(|| serde::de::Error::custom("max_pages is 0, but it has to be 1 or more"))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -379,7 +384,11 @@ mod tests {
             )
         };
         assert_eq!(letter(2).unwrap().max_pages.get(), 2);
-        assert!(letter(0).unwrap_err().contains("expected a nonzero usize"));
+        assert!(
+            letter(0)
+                .unwrap_err()
+                .starts_with("max_pages is 0, but it has to be 1 or more")
+        );
     }
 
     #[test]

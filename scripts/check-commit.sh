@@ -34,12 +34,14 @@ checkout "$work/1"
 echo "Fast checks: ${SECONDS}s"
 
 # Compare with the newest commit that already passed, or with main.
-touch "$work/passed"
 diff=$work/changes.diff
 if [ $all = 1 ]; then
     changed=()
 elif main=$(git -C "$root" merge-base "$commit" refs/remotes/origin/main 2>/dev/null); then
-    base=$(git -C "$root" rev-list "$commit" "^$main" | grep -m1 -Fxf "$work/passed" || echo "$main")
+    touch "$work/passed"
+    # Without -m1, because git would fail when grep stops reading early.
+    base=$(git -C "$root" rev-list "$commit" "^$main" | grep -Fxf "$work/passed" | head -n 1 || true)
+    base=${base:-$main}
     git -C "$root" diff --src-prefix=a/ --dst-prefix=b/ "$base" "$commit" >"$diff"
     changed=(--in-diff "$diff")
 else
@@ -47,7 +49,8 @@ else
     exit 0
 fi
 cd "$work/1"
-count=$(cargo mutants --list ${changed[@]+"${changed[@]}"} | grep -c . || true)
+list=$(cargo mutants --list ${changed[@]+"${changed[@]}"})
+count=$(grep -c . <<<"$list" || true)
 if [ "$count" = 0 ]; then
     echo "Mutation tests: no code changed"
     exit 0
@@ -72,6 +75,8 @@ done
 
 echo "Mutation tests: $count mutants in $copies copies"
 pids=()
+trap 'kill ${pids[@]+"${pids[@]}"} 2>/dev/null || true' EXIT
+trap 'exit 1' INT TERM HUP
 for ((i = 1; i <= copies; i++)); do
     (cd "$work/$i" && exec cargo mutants --in-place --shard "$((i - 1))/$copies" --sharding round-robin \
         --output "$work/$i/target" --colors never ${changed[@]+"${changed[@]}"} >"$work/$i.log" 2>&1) &
@@ -86,7 +91,7 @@ for ((i = 1; i <= copies; i++)); do
     # Mutants that no test caught, or that ran into the time limit
     2 | 3)
         result=1
-        grep -hE '^(MISSED|TIMEOUT)' "$work/$i.log"
+        grep -E '^(MISSED|TIMEOUT)' "$work/$i.log" || cat "$work/$i.log"
         ;;
     *)
         cat "$work/$i.log" >&2

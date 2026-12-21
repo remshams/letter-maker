@@ -64,10 +64,13 @@ struct Look {
 
 enum Piece {
     Text(String, Look),
-    Image(String),
+    /// Its name and its look as a Markdown title
+    Image(String, String),
 }
 
-struct Reader {
+struct Reader<'n> {
+    /// The pictures that the user supplied
+    names: &'n [String],
     targets: HashMap<String, String>,
     /// Style id to its English name. Word translates the ids, but not the names.
     styles: HashMap<String, String>,
@@ -79,7 +82,7 @@ struct Reader {
     in_list: bool,
 }
 
-pub fn read(path: &Path) -> Result<Docx> {
+pub fn read(path: &Path, names: &[String]) -> Result<Docx> {
     let mut bytes = Vec::new();
     File::open(path)?.read_to_end(&mut bytes)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| anyhow!("{} is not a Word file. Save it as .docx again.", path.display()))?;
@@ -97,6 +100,7 @@ pub fn read(path: &Path) -> Result<Docx> {
     }
 
     let mut reader = Reader {
+        names,
         targets: relations(&mut archive),
         styles: styles(&mut archive),
         bullets: bullets(&mut archive),
@@ -156,7 +160,7 @@ fn bullets(archive: &mut Archive) -> HashMap<(String, String), bool> {
     out
 }
 
-impl Reader {
+impl Reader<'_> {
     fn blocks(&mut self, parent: Node) {
         for node in parent.children().filter(Node::is_element) {
             match node.tag_name().name() {
@@ -185,9 +189,13 @@ impl Reader {
         let mut boxes = Vec::new();
         self.runs(node, &Look::default(), &mut pieces, &mut boxes);
 
-        let plain: String = pieces.iter().map(|piece| if let Piece::Text(text, _) = piece { text.as_str() } else { "" }).collect();
-        if !plain.trim().is_empty() {
-            self.plain.push(plain.clone());
+        let centered = properties.and_then(|node| child(node, "jc")).and_then(|node| attr(node, "val")) == Some("center");
+        if centered && plain(&pieces).trim().is_empty() {
+            for piece in &mut pieces {
+                if let Piece::Image(_, title) = piece {
+                    *title = format!("{title} centered").trim_start().into();
+                }
+            }
         }
         let level = match style.as_str() {
             "title" => Some(1),
@@ -201,17 +209,36 @@ impl Reader {
         let list = list.or_else(|| style.starts_with("list bullet").then(|| ("bullet".into(), "0".into())))
             .or_else(|| style.starts_with("list number").then(|| ("number".into(), "0".into())));
 
-        let mut markdown = markdown(&pieces);
+        for pieces in split_notes(pieces) {
+            self.part(&pieces, level, list.clone());
+        }
+        for content in boxes {
+            self.blocks(content);
+        }
+    }
+
+    /// A paragraph, or the part of it before or after a picture note, or the note
+    fn part(&mut self, pieces: &[Piece], level: Option<usize>, list: Option<(String, String)>) {
+        let plain = plain(pieces);
+        if let Some(picture) = text::note_picture(&plain, self.names).filter(|_| !has_image(pieces)) {
+            self.markdown.push(format!("\n\n{picture}"));
+            self.in_list = false;
+            return;
+        }
+        if !plain.trim().is_empty() {
+            self.plain.push(plain.clone());
+        }
+        let mut markdown = markdown(pieces);
         // Some formatting cannot be written in Markdown, for example bold that ends in the middle of a word after a dot.
         let read_back = text::plain(&text::parse(&markdown), false);
         if words(&read_back) != words(&plain) {
-            markdown = markdown_plain(&pieces);
+            markdown = markdown_plain(pieces);
             self.warnings.push(format!("bold and italics were left out in \"{}\"", plain.trim().chars().take(40).collect::<String>()));
         }
         if !markdown.trim().is_empty() {
             match (level, list) {
                 (Some(level), _) => {
-                    self.markdown.push(format!("\n\n{} {}", "#".repeat(level), markdown_plain(&pieces).replace("\\\n", " ").trim()));
+                    self.markdown.push(format!("\n\n{} {}", "#".repeat(level), markdown_plain(pieces).replace("\\\n", " ").trim()));
                     self.in_list = false;
                 }
                 (None, Some((id, depth))) => {
@@ -227,9 +254,6 @@ impl Reader {
                     self.in_list = false;
                 }
             }
-        }
-        for content in boxes {
-            self.blocks(content);
         }
     }
 
@@ -255,7 +279,7 @@ impl Reader {
                 "txbxContent" => boxes.push(node),
                 "blip" | "imagedata" => {
                     if let Some(target) = attr(node, "embed").or(attr(node, "id")).and_then(|id| self.targets.get(id)).cloned() {
-                        pieces.push(Piece::Image(target.rsplit('/').next().unwrap_or(&target).to_string()));
+                        pieces.push(Piece::Image(target.rsplit('/').next().unwrap_or(&target).to_string(), size(node)));
                         self.images.push(target);
                     }
                 }
@@ -265,6 +289,69 @@ impl Reader {
             }
         }
     }
+}
+
+/// The width that a picture has in Word, as a Markdown title
+fn size(blip: Node) -> String {
+    let Some(frame) = blip.ancestors().find(|node| node.has_tag_name_local("inline") || node.has_tag_name_local("anchor")) else { return String::new() };
+    // A group has only one size for all of its pictures.
+    if frame.descendants().filter(|node| node.has_tag_name_local("blip")).count() > 1 {
+        return String::new();
+    }
+    let width = child(frame, "extent").and_then(|node| attr(node, "cx")).and_then(|width| width.parse::<f64>().ok());
+    // Word counts 12700 units per point, and an email pixel is 0.75 points.
+    match width.map(|width| (width / 9525.0).round() as u32) {
+        None | Some(0) => String::new(),
+        Some(width) if width >= 536 => "full".into(),
+        Some(width) => width.to_string(),
+    }
+}
+
+fn plain(pieces: &[Piece]) -> String {
+    pieces.iter().map(|piece| if let Piece::Text(text, _) = piece { text.as_str() } else { "" }).collect()
+}
+
+fn has_image(pieces: &[Piece]) -> bool {
+    pieces.iter().any(|piece| matches!(piece, Piece::Image(..)))
+}
+
+/// Gives each picture note its own part, because it can stand between two line breaks of one paragraph.
+fn split_notes(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
+    if !plain(&pieces).lines().any(|line| text::note(line).is_some()) {
+        return vec![pieces];
+    }
+    let mut lines = vec![Vec::new()];
+    for piece in pieces {
+        match piece {
+            Piece::Text(text, look) => {
+                for (i, line) in text.split('\n').enumerate() {
+                    if i > 0 {
+                        lines.push(Vec::new());
+                    }
+                    push(lines.last_mut().unwrap(), line, &look);
+                }
+            }
+            image => lines.last_mut().unwrap().push(image),
+        }
+    }
+    let mut parts = vec![Vec::new()];
+    for line in lines {
+        if text::note(&plain(&line)).is_some() && !has_image(&line) {
+            parts.extend([line, Vec::new()]);
+            continue;
+        }
+        let part = parts.last_mut().unwrap();
+        if !part.is_empty() {
+            push(part, "\n", &Look::default());
+        }
+        for piece in line {
+            match piece {
+                Piece::Text(text, look) => push(part, &text, &look),
+                image => part.push(image),
+            }
+        }
+    }
+    parts
 }
 
 fn push(pieces: &mut Vec<Piece>, text: &str, look: &Look) {
@@ -282,8 +369,8 @@ fn escaped(text: &str) -> String {
     text::escape(text).replace('\n', "\\\n")
 }
 
-fn image(name: &str) -> String {
-    if name.contains([' ', '(', ')']) { format!("![](<images/{name}>)") } else { format!("![](images/{name})") }
+fn image(name: &str, title: &str) -> String {
+    text::picture(&format!("images/{name}"), "", title)
 }
 
 fn markdown_plain(pieces: &[Piece]) -> String {
@@ -292,9 +379,9 @@ fn markdown_plain(pieces: &[Piece]) -> String {
     for piece in pieces {
         match piece {
             Piece::Text(part, _) => text += part,
-            Piece::Image(name) => {
+            Piece::Image(name, title) => {
                 out += &escaped(&std::mem::take(&mut text));
-                out += &image(name);
+                out += &image(name, title);
             }
         }
     }
@@ -306,8 +393,8 @@ fn markdown(pieces: &[Piece]) -> String {
     for piece in pieces {
         let (text, look) = match piece {
             Piece::Text(text, look) => (text, look),
-            Piece::Image(name) => {
-                out += &image(name);
+            Piece::Image(name, title) => {
+                out += &image(name, title);
                 continue;
             }
         };
@@ -356,7 +443,7 @@ mod tests {
         zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
         write!(zip, "<w:document xmlns:w=\"w\"><w:body>{body}</w:body></w:document>").unwrap();
         zip.finish().unwrap();
-        read(&path).unwrap()
+        read(&path, &["cookies.jpg".into()]).unwrap()
     }
 
     #[test]
@@ -370,6 +457,14 @@ mod tests {
         let read = document("<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Wo:</w:t></w:r><w:r><w:t>hier</w:t></w:r></w:p>");
         assert_eq!(read.markdown, "Wo:hier\n");
         assert_eq!(read.warnings.len(), 1);
+    }
+
+    #[test]
+    fn replaces_a_note_inside_a_paragraph() {
+        let read = document("<w:p><w:r><w:t>one</w:t><w:br/><w:t>[Bild: coo</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>kies]</w:t><w:br/><w:t>two</w:t></w:r></w:p>");
+        assert_eq!(read.markdown, "one\n\n![](images/cookies.jpg \"medium centered\")\n\n**two**\n");
+        assert_eq!(read.plain, "one\n\ntwo");
+        assert!(read.warnings.is_empty());
     }
 
     #[test]

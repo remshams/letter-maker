@@ -64,6 +64,7 @@ pub fn run(job: &Path) -> Result<()> {
             list.push(Picture { name: format!("picture-{}.{}", i + 1, image.extension), image });
         }
     }
+    warnings.extend(text::notes_inside(&text::plain(&blocks, false)));
     for picture in unused(job, &files) {
         warnings.push(format!("the picture {picture} is not in the letter. Ask the user where it belongs, unless it only shows the style."));
     }

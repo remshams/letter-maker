@@ -23,10 +23,11 @@ pub fn run(file: &Path, pictures: &[std::path::PathBuf], job: &Path) -> Result<(
     if let Some(picture) = pictures.iter().find(|picture| !picture.is_file()) {
         bail!("cannot find the picture {}", picture.display());
     }
-    let source = read(file)?;
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_os_string();
+    let supplied: Vec<String> = pictures.iter().map(|picture| name(picture).to_string_lossy().into_owned()).collect();
+    let source = read(file, &supplied)?;
     fs::create_dir_all(job.join("input"))?;
     fs::create_dir_all(job.join("images"))?;
-    let name = |path: &Path| path.file_name().unwrap_or_default().to_os_string();
     fs::copy(file, job.join("input").join(name(file)))?;
     for picture in pictures {
         fs::copy(picture, job.join("images").join(name(picture)))?;
@@ -54,13 +55,20 @@ pub fn run(file: &Path, pictures: &[std::path::PathBuf], job: &Path) -> Result<(
     let mut names: Vec<_> = fs::read_dir(job.join("images"))?.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     println!("Pictures in {}:{}", job.join("images").display(), if names.is_empty() { " none" } else { "" });
-    names.iter().for_each(|name| println!("  {name}"));
+    let used = text::pictures(&text::parse(&source.markdown));
+    for name in &names {
+        println!("  {name}{}", if used.contains(&format!("images/{name}")) { "" } else { " (not in the text)" });
+    }
+    for picture in used.iter().filter(|picture| !job.join(picture).is_file()) {
+        println!("WARNING: the text names the picture {picture}, but it was not supplied. Copy it into {} and correct its name in content.md, or remove it there.", job.join("images").display());
+    }
     source.warnings.iter().for_each(|warning| println!("WARNING: {warning}"));
     println!("Next: put a theme into {} and run build.", job.join("theme").display());
     Ok(())
 }
 
-pub fn read(file: &Path) -> Result<Source> {
+/// `names` are the pictures that the user supplied.
+pub fn read(file: &Path, names: &[String]) -> Result<Source> {
     let kind = file.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     let decode = || -> Result<String> {
         let bytes = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
@@ -76,16 +84,30 @@ pub fn read(file: &Path) -> Result<Source> {
             if !file.is_file() {
                 bail!("cannot find {}", file.display());
             }
-            let document = docx::read(file)?;
+            let document = docx::read(file, names)?;
             Source { markdown: document.markdown, plain: document.plain, subject: String::new(), images: document.images, warnings: document.warnings }
         }
         "txt" | "text" => {
             let text = decode()?;
             // An empty line starts a paragraph, a single line break stays a line break. A paragraph like "# Title" is a heading.
-            let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
+            // A picture note is always a paragraph.
+            let mut paragraphs = vec![Vec::new()];
+            for line in text.split('\n').map(str::trim) {
+                if text::note(line).is_some() {
+                    paragraphs.extend([vec![line], Vec::new()]);
+                } else if line.is_empty() {
+                    paragraphs.push(Vec::new());
+                } else {
+                    paragraphs.last_mut().unwrap().push(line);
+                }
+            }
             let (mut markdown, mut plain) = (Vec::new(), Vec::new());
-            for lines in lines.split(|line| line.is_empty()).filter(|lines| !lines.is_empty()) {
-                match (lines, lines[0].split_once(' ')) {
+            for lines in paragraphs.iter().filter(|lines| !lines.is_empty()) {
+                if let Some(picture) = text::note_picture(lines[0], names) {
+                    markdown.push(picture);
+                    continue;
+                }
+                match (lines.as_slice(), lines[0].split_once(' ')) {
                     ([_], Some((marks @ ("#" | "##" | "###"), title))) => {
                         markdown.push(format!("{marks} {}", text::escape(title.trim())));
                         plain.push(title.trim().to_string());
@@ -99,13 +121,8 @@ pub fn read(file: &Path) -> Result<Source> {
             Source { markdown: markdown.join("\n\n") + "\n", plain: plain.join("\n\n"), subject: String::new(), images: vec![], warnings: vec![] }
         }
         "md" | "markdown" => {
-            let markdown = decode()?;
-            let blocks = text::parse(&markdown);
-            let mut warnings = Vec::new();
-            for (picture, _) in text::pictures(&blocks) {
-                warnings.push(format!("the text uses the picture {picture}: copy it into the job folder and correct the path in content.md if needed"));
-            }
-            Source { plain: text::plain(&blocks, false), markdown, subject: String::new(), images: vec![], warnings }
+            let markdown = text::place_pictures(&decode()?, names);
+            Source { plain: text::plain(&text::parse(&markdown), false), markdown, subject: String::new(), images: vec![], warnings: vec![] }
         }
         "doc" => bail!("old .doc files cannot be read. Save it as .docx first. On a Mac: textutil -convert docx \"{}\"", file.display()),
         _ => bail!("cannot read .{kind} files. Use .docx, .txt or .md."),
@@ -126,8 +143,12 @@ fn take_subject(source: &mut Source) {
     }
     source.subject = subject.trim().to_string();
     source.plain = source.plain.trim_start()[line.len()..].trim_start().to_string();
-    let rest = source.markdown.trim_start();
-    source.markdown = rest.split_once('\n').map_or("", |(_, rest)| rest).trim_start().to_string();
+    // A picture can stand above the subject.
+    let mut lines: Vec<&str> = source.markdown.trim_start().split('\n').collect();
+    if let Some(i) = lines.iter().position(|line| !line.is_empty() && !line.starts_with("![")) {
+        lines.remove(i);
+    }
+    source.markdown = lines.join("\n").trim_start().to_string();
 }
 
 #[cfg(test)]
@@ -139,7 +160,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("brief.txt");
         fs::write(&file, b"Betreff: Gr\xfc\xdfe\r\n\r\nLiebe Alle,\r\n\r\n1. Advent\r\nIhr Team\r\n").unwrap();
-        let source = read(&file).unwrap();
+        let source = read(&file, &[]).unwrap();
         assert_eq!(source.subject, "Grüße");
         assert_eq!(source.markdown, "Liebe Alle,\n\n1\\. Advent\\\nIhr Team\n");
         assert_eq!(docx::words(&text::plain(&text::parse(&source.markdown), false)), docx::words(&source.plain));
@@ -150,8 +171,19 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("brief.txt");
         fs::write(&file, "Betreff: Fest\n\n# Unser Fest\n\n#danke an alle\n").unwrap();
-        let source = read(&file).unwrap();
+        let source = read(&file, &[]).unwrap();
         assert_eq!(source.markdown, "# Unser Fest\n\n\\#danke an alle\n");
         assert_eq!(source.plain, "Unser Fest\n\n#danke an alle");
+    }
+
+    #[test]
+    fn reads_notes_in_a_text_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("brief.txt");
+        fs::write(&file, "[Picture: top.png, full]\nSubject: Hi\n\nDear all,\n[Picture: Cookies]\nbye\nAnna").unwrap();
+        let source = read(&file, &["cookies.jpg".into()]).unwrap();
+        assert_eq!(source.subject, "Hi");
+        assert_eq!(source.markdown.replace("\n\n\n", "\n\n"), "![](images/top.png \"full centered\")\n\nDear all,\n\n![](images/cookies.jpg \"medium centered\")\n\nbye\\\nAnna\n");
+        assert_eq!(source.plain, "Dear all,\n\nbye\nAnna");
     }
 }

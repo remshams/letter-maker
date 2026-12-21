@@ -1,0 +1,6 @@
+#!/bin/sh
+# Rejects a commit when the Rust code is not formatted.
+if ! cargo fmt --check --quiet; then
+    echo "pre-commit: run 'cargo fmt' and stage the files again" >&2
+    exit 1
+fi

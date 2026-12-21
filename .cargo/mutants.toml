@@ -1,0 +1,2 @@
+# Some mutants make a loop run forever. The default of 20 seconds would take most of the time.
+minimum_test_timeout = 5.0

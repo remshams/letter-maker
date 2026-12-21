@@ -1,0 +1,5 @@
+threshold = 6.0
+# Set to true when the tests cover all functions.
+fail-above = false
+missing = "pessimistic"
+sort = "crap"

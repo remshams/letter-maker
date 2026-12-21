@@ -1,0 +1,159 @@
+# letter-maker architecture
+
+letter-maker is an agent skill with a Rust program
+([ADR 0001](adr/0001-ship-a-skill-with-one-rust-binary.md)). The agent talks to the
+user and chooses the design. The program reads the text, writes the email, PDF, web
+page and Markdown file, and checks that no word changed. The layouts are fixed and the
+artwork is free ([ADR 0002](adr/0002-fixed-layouts-with-free-artwork.md)).
+
+## Domain language
+
+- **Letter**: the text with its subject, language, outputs and layout. `letter.json`
+  holds everything except the text.
+- **Original**: the text file as the user gave it. It stays unchanged in `input/`.
+- **Job**: the folder for one letter, with the original, the text, the pictures, the
+  theme and the outputs.
+- **Import**: the step that turns the original into a job.
+- **Build**: the step that writes the outputs of a job.
+- **Picture note**: a line such as `[Picture: cookies.jpg, small]` in the original. It
+  marks where a picture goes. The import replaces it with the picture.
+- **Block**: a part of the text, such as a paragraph, heading or list. Every output is
+  drawn from the same blocks.
+- **Theme**: the colors, the font family and the artwork of a letter.
+- **Layout**: where the artwork stands: `top`, `top-bottom` or `side`.
+- **Slot**: one place for artwork in a layout: `top`, `bottom` or `side`.
+- **Output**: one kind of result: `email`, `html`, `pdf` or `markdown`.
+- **Word check**: the comparison of the text with the original. The build stops when a
+  word differs, unless the user asked for the change.
+
+## Context
+
+```mermaid
+---
+title: letter-maker and its surroundings
+---
+flowchart TD
+    user(["User<br>Has a text and pictures"]):::person
+    agent(["Agent<br>Follows SKILL.md"]):::person
+    program["letter-maker<br>Makes and checks the outputs"]:::system
+    job[("Job folder<br>text, pictures, theme, outputs")]:::store
+    mail["Mail program<br>Opens the email as a draft"]:::external
+    failed["stderr<br>ERROR line, exit 1"]:::error
+    user -->|says what they want| agent
+    agent -->|runs import and build, reads warnings| program
+    agent -->|writes letter.json and theme.json| job
+    program -->|reads the job, writes the outputs| job
+    user -->|opens letter.eml| mail
+    program --x|says what to change| failed
+```
+
+The program uses no network and no other program.
+
+## Modules and dependencies
+
+```mermaid
+---
+title: Modules of the letter-maker program
+---
+flowchart TD
+    main["main<br>src/main.rs<br>Reads the arguments, prints errors"]:::module
+    import["import<br>src/import.rs<br>Starts a job from the original"]:::module
+    build["build<br>src/build.rs<br>Writes the outputs of a job"]:::module
+    check["check<br>src/check.rs<br>Word check, contrast, missing characters"]:::module
+    docx["docx<br>src/docx.rs<br>Reads Word files"]:::module
+    email["email<br>src/email.rs<br>Draws the email, writes the draft"]:::module
+    pdf["pdf<br>src/pdf.rs<br>Draws the PDF with Typst"]:::module
+    images["images<br>src/images.rs<br>Reads, crops and saves pictures"]:::module
+    config["config<br>src/config.rs<br>letter.json and theme.json"]:::module
+    text["text<br>src/text.rs<br>Markdown, blocks and picture notes"]:::module
+    main --> import & build
+    build --> import & check & email & pdf & images & config & text
+    import --> docx & config & text
+    docx --> text
+    check --> config & docx & pdf
+    email --> config & images & text
+    pdf --> config & email & text
+    images --> config & pdf
+```
+
+Review keeps these dependencies. Rust only makes sure that a module uses what another
+one makes public. `email`, `images` and `pdf` depend on each other in a circle: `images`
+takes the fonts from `pdf`, `pdf` takes the picture type from `email`, and `email` takes
+the saved picture from `images`.
+
+Typst makes the PDF without a browser
+([ADR 0003](adr/0003-make-the-pdf-with-typst.md)).
+
+## Runtime flow
+
+```mermaid
+---
+title: Importing a Word file with a picture note
+---
+sequenceDiagram
+    actor Agent
+    participant Import as import
+    participant Docx as docx
+    participant Text as text
+    Agent->>Import: import letter.docx cookies.jpg --job summer
+    Import->>Docx: read the original
+    Docx->>Text: turn picture notes into pictures
+    Text-->>Docx: Markdown and warnings
+    Docx-->>Import: Markdown, plain words, pictures
+    Import-->>Agent: job folder, word count, warnings
+```
+
+```mermaid
+---
+title: Building an email and a PDF
+---
+sequenceDiagram
+    actor Agent
+    participant Build as build
+    participant Import as import
+    participant Check as check
+    participant Images as images
+    participant Pdf as pdf
+    participant Email as email
+    Agent->>Build: build summer
+    Build->>Import: read the original again
+    Import-->>Build: plain words
+    Build->>Check: compare the words
+    Check--xAgent: ERROR with the changed words
+    Build->>Images: crop and save each picture twice
+    Images-->>Build: pictures for the screen and for print
+    Build->>Pdf: draw the blocks, smaller if needed
+    Pdf-->>Build: PDF and page count
+    Build->>Email: draw the blocks as tables
+    Email-->>Build: web page and draft
+    Build-->>Agent: files and warnings
+```
+
+The build reads the original each time, so a changed `content.md` cannot hide a changed
+word.
+
+## Commands and exit codes
+
+| Command                                   | Result                                            |
+| ----------------------------------------- | ------------------------------------------------- |
+| `import <text> [pictures] --job <folder>` | A new job. Stops when the folder holds a letter.  |
+| `build <job>`                             | New files in `output/`. The old ones are deleted. |
+
+| Code | Meaning                                                |
+| ---- | ------------------------------------------------------ |
+| 0    | Done. Lines with `WARNING` may still need attention.   |
+| 1    | Stopped. The `ERROR` line on stderr says what to change. |
+| 2    | Wrong arguments.                                       |
+
+## Tests and quality gates
+
+Unit tests sit next to the code. The `pre-push` hook checks every pushed commit
+([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
+[`scripts/check.sh`](../../scripts/check.sh) runs rustfmt, clippy, cargo-machete, the
+tests with coverage, and the CRAP scores.
+[`scripts/check-commit.sh`](../../scripts/check-commit.sh) runs the same on a copy and
+adds the mutation tests. CRAP scores and missed mutants are only reported so far.
+
+## Decisions
+
+The [ADR index](adr/README.md) lists the decisions behind this design.

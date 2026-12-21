@@ -11,7 +11,7 @@ esac
 rm -rf "dist/$target"
 mkdir -p "dist/$target/letter-maker/bin"
 cp -R skill/. "dist/$target/letter-maker/"
-cp "target/$target/release/letter-maker" "dist/$target/letter-maker/bin/"
+cp "${CARGO_TARGET_DIR:-target}/$target/release/letter-maker" "dist/$target/letter-maker/bin/"
 mkdir -p "dist/$target/letter-maker/licenses"
 cp fonts/OFL-*.txt "dist/$target/letter-maker/licenses/"
 (cd "dist/$target" && python3 -m zipfile -c "../letter-maker-$target.zip" letter-maker)

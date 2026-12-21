@@ -220,7 +220,7 @@ impl Reader<'_> {
     /// A paragraph, or the part of it before or after a picture note, or the note
     fn part(&mut self, pieces: &[Piece], level: Option<usize>, list: Option<(String, String)>) {
         let plain = plain(pieces);
-        if let Some(picture) = text::note_picture(&plain, self.names).filter(|_| !has_image(pieces)) {
+        if !has_image(pieces) && let Some(picture) = text::note_picture(&plain, self.names, &mut self.warnings) {
             self.markdown.push(format!("\n\n{picture}"));
             self.in_list = false;
             return;
@@ -317,7 +317,7 @@ fn has_image(pieces: &[Piece]) -> bool {
 
 /// Gives each picture note its own part, because it can stand between two line breaks of one paragraph.
 fn split_notes(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
-    if !plain(&pieces).lines().any(|line| text::note(line).is_some()) {
+    if !plain(&pieces).lines().any(text::is_note) {
         return vec![pieces];
     }
     let mut lines = vec![Vec::new()];
@@ -336,7 +336,7 @@ fn split_notes(pieces: Vec<Piece>) -> Vec<Vec<Piece>> {
     }
     let mut parts = vec![Vec::new()];
     for line in lines {
-        if text::note(&plain(&line)).is_some() && !has_image(&line) {
+        if text::is_note(&plain(&line)) && !has_image(&line) {
             parts.extend([line, Vec::new()]);
             continue;
         }

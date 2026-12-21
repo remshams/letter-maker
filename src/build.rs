@@ -41,10 +41,12 @@ struct Pictures {
     files: Vec<String>,
 }
 
-/// The new files and their names for the report
+/// The new files. They replace the old ones only when all of them are ready.
+#[derive(Default)]
 struct Outputs {
-    folder: PathBuf,
-    made: Vec<String>,
+    files: Vec<(&'static str, Vec<u8>)>,
+    /// Pictures that `letter.md` names, with their path in the job
+    pictures: Vec<(String, Vec<u8>)>,
 }
 
 pub fn run(folder: &Path) -> Result<()> {
@@ -58,11 +60,11 @@ pub fn run(folder: &Path) -> Result<()> {
 
 fn write(job: &Job, warnings: &mut Vec<String>) -> Result<Vec<String>> {
     let pictures = Pictures::read(job, warnings)?;
-    let mut outputs = Outputs::new(&job.folder)?;
+    let mut outputs = Outputs::default();
     let pdf = pdf(job, &pictures, &mut outputs, warnings)?;
-    email(job, &pictures, pdf.as_deref(), &mut outputs, warnings)?;
+    email(job, &pictures, pdf.as_deref(), &mut outputs, warnings);
     markdown(job, &pictures.files, &mut outputs)?;
-    Ok(outputs.made)
+    outputs.write(&job.folder)
 }
 
 fn report(changes: &[String], made: &[String], warnings: &[String]) {
@@ -105,13 +107,18 @@ impl Job {
         self.letter.outputs.contains(&output)
     }
 
+    /// The text that is compared with the original
+    fn plain(&self) -> String {
+        text::plain(&self.blocks, false)
+    }
+
     fn attaches_pdf(&self) -> bool {
         self.letter.attach_pdf && self.wants(Output::Email)
     }
 
     /// Stops when words changed, unless letter.json allows it.
     fn changes(&self) -> Result<Vec<String>> {
-        let changes = check::changes(&original(&self.folder)?, &text::plain(&self.blocks, false));
+        let changes = check::changes(&original(&self.folder)?, &self.plain());
         if !changes.is_empty() && !self.letter.allow_text_changes {
             bail!(
                 "the words in content.md are not the words of the original:\n  {}\nPut the original words back. Only if the user asked for the change, set \"allow_text_changes\": true in letter.json.",
@@ -151,7 +158,7 @@ impl Pictures {
             let image = images::open(&job.folder.join(file), EMAIL)?;
             pictures.add(&format!("picture-{}", i + 1), &image, EMAIL, PRINT)?;
         }
-        warnings.extend(text::notes_inside(&text::plain(&job.blocks, false)));
+        warnings.extend(text::notes_inside(&job.plain()));
         warnings.extend(unused(&job.folder, &pictures.files).iter().map(|picture| {
             format!("the picture {picture} is not in the letter. Ask the user where it belongs, unless it only shows the style.")
         }));
@@ -201,25 +208,25 @@ impl Pictures {
 }
 
 impl Outputs {
-    /// Deletes the old outputs.
-    fn new(job: &Path) -> Result<Outputs> {
+    /// Deletes the old files, writes the new ones and returns their names.
+    fn write(&self, job: &Path) -> Result<Vec<String>> {
         let folder = job.join("output");
         if folder.exists() {
             fs::remove_dir_all(&folder)?;
         }
         fs::create_dir_all(&folder)?;
-        Ok(Outputs {
-            folder,
-            made: Vec::new(),
-        })
-    }
-
-    fn save(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
-        let file = self.folder.join(name);
-        fs::write(&file, bytes)?;
-        let size = bytes.len().div_ceil(1000);
-        self.made.push(format!("{} ({size} KB)", file.display()));
-        Ok(())
+        for (name, bytes) in &self.pictures {
+            let file = folder.join(name);
+            fs::create_dir_all(file.parent().unwrap())?;
+            fs::write(file, bytes)?;
+        }
+        let write = |(name, bytes): &(&str, Vec<u8>)| {
+            let file = folder.join(name);
+            fs::write(&file, bytes)?;
+            let size = bytes.len().div_ceil(1000);
+            Ok(format!("{} ({size} KB)", file.display()))
+        };
+        self.files.iter().map(write).collect()
     }
 }
 
@@ -233,10 +240,10 @@ fn pdf(
     if !job.attaches_pdf() && !job.wants(Output::Pdf) {
         return Ok(None);
     }
-    warnings.extend(check::letters(&text::plain(&job.blocks, false)));
+    warnings.extend(check::characters(&job.plain()));
     let bytes = pages(job, pictures, warnings)?;
     if job.wants(Output::Pdf) {
-        outputs.save("letter.pdf", &bytes)?;
+        outputs.files.push(("letter.pdf", bytes.clone()));
     }
     Ok(job.attaches_pdf().then_some(bytes))
 }
@@ -258,38 +265,39 @@ fn email(
     pdf: Option<&[u8]>,
     outputs: &mut Outputs,
     warnings: &mut Vec<String>,
-) -> Result<()> {
+) {
     if !job.wants(Output::Email) && !job.wants(Output::Html) {
-        return Ok(());
+        return;
     }
     let find = |file: &str| pictures.find(file);
     let html = email::html(&job.letter, &job.theme, &job.blocks, &pictures.mail, &find);
     let page = email::standalone(&html, &pictures.mail);
-    outputs.save("letter.html", page.as_bytes())?;
+    outputs.files.push(("letter.html", page.into()));
     if !job.wants(Output::Email) {
-        return Ok(());
+        return;
     }
     let subject = &job.letter.subject;
     let plain = text::plain(&job.blocks, true);
     let pdf = pdf.map(|bytes| ("letter.pdf", bytes));
     let draft = email::draft(subject, &html, &plain, &pictures.mail, pdf);
     warnings.extend(check::email(subject, draft.len()));
-    outputs.save("letter.eml", draft.as_bytes())?;
+    outputs.files.push(("letter.eml", draft.clone().into()));
     // The same mail as a template, which Outlook for Mac opens as a new mail
-    outputs.save("letter.emltpl", draft.as_bytes())
+    outputs.files.push(("letter.emltpl", draft.into()));
 }
 
 fn markdown(job: &Job, pictures: &[String], outputs: &mut Outputs) -> Result<()> {
     if !job.wants(Output::Markdown) {
         return Ok(());
     }
-    outputs.save("letter.md", job.markdown.as_bytes())?;
+    outputs
+        .files
+        .push(("letter.md", job.markdown.clone().into()));
     // A picture outside of the job keeps its path.
     let inside = |file: &&String| Path::new(file).is_relative() && !file.contains("..");
     for file in pictures.iter().filter(inside) {
-        let target = outputs.folder.join(file);
-        fs::create_dir_all(target.parent().unwrap_or(&outputs.folder))?;
-        fs::copy(job.folder.join(file), target)?;
+        let bytes = fs::read(job.folder.join(file))?;
+        outputs.pictures.push((file.clone(), bytes));
     }
     Ok(())
 }

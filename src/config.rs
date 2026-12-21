@@ -1,5 +1,5 @@
 //! letter.json says what to make, theme/theme.json says how it looks.
-use std::{fs, path::Path};
+use std::{fs, num::NonZeroUsize, path::Path, str::FromStr};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -52,7 +52,7 @@ impl Slot {
 
 /// A language code such as "de" or "en-GB"
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "String")]
 pub struct Language(String);
 
 impl TryFrom<String> for Language {
@@ -72,12 +72,6 @@ impl TryFrom<String> for Language {
             ));
         }
         Ok(Language(code))
-    }
-}
-
-impl From<Language> for String {
-    fn from(language: Language) -> String {
-        language.0
     }
 }
 
@@ -105,14 +99,14 @@ pub struct Letter {
     pub attach_pdf: bool,
     /// The PDF text shrinks a little to fit on this many pages
     #[serde(default = "one")]
-    pub max_pages: usize,
+    pub max_pages: NonZeroUsize,
     /// Only true when the user asked for other words than in the original
     #[serde(default)]
     pub allow_text_changes: bool,
 }
 
-fn one() -> usize {
-    1
+fn one() -> NonZeroUsize {
+    NonZeroUsize::MIN
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -125,7 +119,7 @@ pub struct Theme {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Hex")]
 pub struct Colors {
     /// Around the letter
     pub page: Color,
@@ -135,36 +129,67 @@ pub struct Colors {
     pub heading: Color,
 }
 
-/// A color like "#1a2b3c"
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Color(String);
+/// The colors as theme.json writes them
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hex {
+    page: String,
+    paper: String,
+    text: String,
+    heading: String,
+}
 
-impl TryFrom<String> for Color {
+impl TryFrom<Hex> for Colors {
     type Error = String;
 
-    fn try_from(color: String) -> Result<Self, String> {
-        let digits = color.strip_prefix('#').unwrap_or_default();
+    fn try_from(hex: Hex) -> Result<Self, String> {
+        let color = |name: &str, text: &str| {
+            text.parse().map_err(|()| {
+                format!("the color \"{name}\" is \"{text}\", but it has to look like \"#1a2b3c\"")
+            })
+        };
+        Ok(Colors {
+            page: color("page", &hex.page)?,
+            paper: color("paper", &hex.paper)?,
+            text: color("text", &hex.text)?,
+            heading: color("heading", &hex.heading)?,
+        })
+    }
+}
+
+/// A color like "#1a2b3c"
+#[derive(Debug, Clone, PartialEq)]
+pub struct Color {
+    text: String,
+    rgb: [u8; 3],
+}
+
+impl FromStr for Color {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, ()> {
+        let digits = text.strip_prefix('#').ok_or(())?;
         if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!(
-                "the color \"{color}\" has to look like \"#1a2b3c\""
-            ));
+            return Err(());
         }
-        Ok(Color(color))
+        let part = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).map_err(|_| ());
+        Ok(Color {
+            text: text.into(),
+            rgb: [part(0)?, part(2)?, part(4)?],
+        })
     }
 }
 
 impl std::fmt::Display for Color {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
 impl Color {
     /// Red, green and blue
     pub fn rgb(&self) -> [u8; 3] {
-        let part = |i: usize| u8::from_str_radix(&self.0[i..i + 2], 16).unwrap_or_default();
-        [part(1), part(3), part(5)]
+        self.rgb
     }
 }
 
@@ -175,6 +200,7 @@ pub enum Font {
     Sans,
 }
 
+/// The artwork of a theme, one for each slot. theme.json calls it "images".
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Slots {
@@ -288,7 +314,7 @@ mod tests {
         let letter: Letter =
             parse(json!({"subject": "", "language": "de", "outputs": [], "layout": "top"}))
                 .unwrap();
-        assert_eq!(letter.max_pages, 1);
+        assert_eq!(letter.max_pages.get(), 1);
         assert!(!letter.attach_pdf && !letter.allow_text_changes);
         let artwork: Artwork = parse(json!({"file": "a.png"})).unwrap();
         assert_eq!((artwork.focus.get(), artwork.ratio), ([0.5, 0.5], None));
@@ -315,11 +341,17 @@ mod tests {
 
     #[test]
     fn accepts_only_colors_with_six_digits() {
-        let color = parse::<Color>(json!("#09afAF")).unwrap();
+        let color: Color = "#09afAF".parse().unwrap();
         assert_eq!(
             (color.rgb(), color.to_string()),
             ([9, 175, 175], "#09afAF".into())
         );
+        let colors = |heading: &str| {
+            parse::<Colors>(
+                json!({"page": "#000000", "paper": "#ffffff", "text": "#000000", "heading": heading}),
+            )
+        };
+        assert_eq!(colors("#1A2b3c").unwrap().heading.rgb(), [26, 43, 60]);
         for color in [
             "",
             "#fff",
@@ -327,13 +359,25 @@ mod tests {
             "1a2b3c4",
             "#1a2b3g",
             "#\u{fc}\u{fc}\u{fc}",
+            "#+1+2+3",
         ] {
-            let error = parse::<Color>(json!(color)).unwrap_err();
-            assert_eq!(
-                error,
-                format!("the color \"{color}\" has to look like \"#1a2b3c\"")
+            let error = colors(color).unwrap_err();
+            let message = format!(
+                "the color \"heading\" is \"{color}\", but it has to look like \"#1a2b3c\""
             );
+            assert_eq!(error, message);
         }
+    }
+
+    #[test]
+    fn needs_at_least_one_page() {
+        let letter = |pages: usize| {
+            parse::<Letter>(
+                json!({"subject": "", "language": "de", "outputs": [], "layout": "top", "max_pages": pages}),
+            )
+        };
+        assert_eq!(letter(2).unwrap().max_pages.get(), 2);
+        assert!(letter(0).unwrap_err().contains("expected a nonzero usize"));
     }
 
     #[test]

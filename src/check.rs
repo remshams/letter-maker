@@ -107,6 +107,8 @@ pub fn missing_letters(text: &str) -> Vec<char> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -126,6 +128,55 @@ mod tests {
 
     #[test]
     fn finds_emojis() {
-        assert_eq!(missing_letters("Grüße „hier“ 🎄"), ['🎄']);
+        assert_eq!(missing_letters("Grüße „hier“\n\u{7} 🎄 🎄"), ['🎄']);
+    }
+
+    #[test]
+    fn describes_each_change() {
+        let now = |now: &str| changes("a b c d e f", now);
+        assert_eq!(
+            now("x b c d e f"),
+            ["at the start: original \"a\", now \"x\""]
+        );
+        assert_eq!(
+            now("a b c d f"),
+            ["after \"b c d\": original \"e\", now \"\""]
+        );
+        assert_eq!(
+            now("a b x y c d e f z"),
+            [
+                "after \"a b\": original \"\", now \"x y\"",
+                "after \"d e f\": original \"\", now \"z\""
+            ]
+        );
+        assert_eq!(changes("", "a"), ["at the start: original \"\", now \"a\""]);
+        assert!(changes("", "").is_empty());
+    }
+
+    #[test]
+    fn warns_about_colors_that_are_hard_to_read() {
+        let theme = |text: &str, heading: &str| -> Theme {
+            serde_json::from_value(serde_json::json!({
+                "colors": {"page": "#000000", "paper": "#ffffff", "text": text, "heading": heading},
+                "font": "sans"
+            }))
+            .unwrap()
+        };
+        assert!(unreadable(&theme("#767676", "#949494")).is_empty());
+        assert_eq!(
+            unreadable(&theme("#777777", "#959595")),
+            [
+                "the text color #777777 is hard to read on #ffffff: contrast 4.5, needs 4.5",
+                "the heading color #959595 is hard to read on #ffffff: contrast 3.0, needs 3"
+            ]
+        );
+        assert!((contrast("#0a0b0c", "#ffffff") - 19.6).abs() < 0.1);
+    }
+
+    proptest! {
+        #[test]
+        fn notices_every_change(a in "([a-c] ){0,8}", b in "([a-c] ){0,8}") {
+            prop_assert_eq!(changes(&a, &b).is_empty(), words(&a) == words(&b));
+        }
     }
 }

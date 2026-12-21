@@ -211,11 +211,11 @@ fn from_word(file: &Path, names: &[String]) -> Result<Source> {
 
 fn from_markdown(markdown: &str, names: &[String]) -> Source {
     let mut warnings = Vec::new();
-    let letter = after_settings(markdown);
-    if letter.is_some() {
+    let letter = after_settings(markdown).unwrap_or(markdown);
+    if letter != markdown {
         warnings.push("the lines between --- at the start of the file are settings of another program, so they were not imported. If they belong to the letter, remove both --- and import the file again into a new folder.".into());
     }
-    let placed = text::place_pictures(letter.unwrap_or(markdown), names, &mut warnings);
+    let placed = text::place_pictures(letter, names, &mut warnings);
     let mut source = without_subject(Source {
         plain: text::plain(&text::parse(&placed), false),
         markdown: placed,
@@ -226,7 +226,7 @@ fn from_markdown(markdown: &str, names: &[String]) -> Source {
     source.plain = text::plain(&text::parse(&source.markdown), false);
     source
         .warnings
-        .extend(text::unused_links(&source.markdown, markdown));
+        .extend(text::unused_links(&source.markdown, letter));
     source
 }
 
@@ -300,7 +300,8 @@ fn without_subject(source: Source) -> Source {
     };
     let removed = lines.remove(i);
     // In Markdown the subject can be a heading with a line of "=" or "-" below it.
-    if !removed.starts_with('#') && lines.get(i).is_some_and(|line| is_underline(line)) {
+    if !removed.trim_start().starts_with('#') && lines.get(i).is_some_and(|line| is_underline(line))
+    {
         lines.remove(i);
     }
     Source {
@@ -443,7 +444,7 @@ mod tests {
         }
         for (name, text) in [
             ("a.txt", "Subject: Hi\n\n===\nDear"),
-            ("a.md", "# Subject: Hi\n===\nDear"),
+            ("a.md", " # Subject: Hi\n===\nDear"),
         ] {
             let plain = source(name, text).unwrap().plain;
             assert_eq!(text::words(&plain), ["===", "Dear"]);
@@ -457,6 +458,8 @@ mod tests {
         assert_eq!(source.warnings.len(), 1);
         let source = self::source("a.md", "Hi ![x][pic]\n\n[pic]: cookies.jpg").unwrap();
         assert!(source.warnings.is_empty());
+        let settings = "---\ntags: [ps]\n---\nHi\n\n[PS]: Danke!";
+        assert_eq!(self::source("a.md", settings).unwrap().warnings.len(), 2);
     }
 
     #[test]

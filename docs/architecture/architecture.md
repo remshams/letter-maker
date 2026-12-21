@@ -64,22 +64,24 @@ flowchart TD
     email["email<br>src/email.rs<br>Draws the email, writes the draft"]:::module
     pdf["pdf<br>src/pdf.rs<br>Draws the PDF with Typst"]:::module
     images["images<br>src/images.rs<br>Reads, crops and saves pictures"]:::module
+    fonts["fonts<br>src/fonts.rs<br>Fonts of the PDF and of drawings"]:::module
     config["config<br>src/config.rs<br>letter.json and theme.json"]:::module
     text["text<br>src/text.rs<br>Markdown, blocks and picture notes"]:::module
     main --> import & build
     build --> import & check & email & pdf & images & config & text
     import --> docx & config & text
     docx --> text
-    check --> config & pdf & text
+    check --> config & fonts & text
     email --> config & images & text
-    pdf --> config & email & text
-    images --> config & pdf
+    pdf --> config & fonts & images & text
+    images --> config & fonts
 ```
 
-Nothing enforces these dependencies except review. Rust only makes sure that a module
-uses what another one makes public. `email`, `images` and `pdf` depend on each other in a circle: `images`
-takes the fonts from `pdf`, `pdf` takes the picture type from `email`, and `email` takes
-the saved picture from `images`.
+The diagram is the rule. A test in
+[`tests/architecture.rs`](../../tests/architecture.rs) compares it with the code and
+fails when a module uses one that the diagram does not allow, when an arrow is no longer
+needed, and when modules depend on each other in a circle
+([ADR 0005](adr/0005-test-the-module-diagram.md)).
 
 Typst makes the PDF without a browser
 ([ADR 0003](adr/0003-make-the-pdf-with-typst.md)).
@@ -149,8 +151,11 @@ word.
 ## Tests and quality gates
 
 Unit tests sit next to the code. Rules that must hold for every text, such as "building
-an import changes no word", are property tests with `proptest`. The end-to-end tests in
-[`tests/`](../../tests) run the program as a user would. The `pre-push` hook checks the
+an import changes no word", are property tests with `proptest`. The other tests in
+[`tests/`](../../tests) run the program as a user would, except
+[`tests/architecture.rs`](../../tests/architecture.rs), which compares the modules in
+`src/` with the [module diagram](#modules-and-dependencies)
+([ADR 0005](adr/0005-test-the-module-diagram.md)). The `pre-push` hook checks the
 last commit of each pushed branch
 ([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
 [`scripts/check.sh`](../../scripts/check.sh) runs rustfmt, clippy, cargo-machete, the

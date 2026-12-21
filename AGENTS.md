@@ -23,6 +23,10 @@ modules, dependencies, processes or external systems change. The
   code, docs, messages and conversation, and one word for one thing.
 - Organize code by feature, such as importing a text or making the PDF. Code that
   several features share stays in shared modules.
+- A module may only use the ones that the
+  [module diagram](docs/architecture/architecture.md#modules-and-dependencies) allows. A
+  test checks it. When it fails, first look for a better place for the code, and change
+  the diagram only when the dependency is right.
 - Parse input once, where it enters the program, into a type that holds only valid
   values. Give a closed set of values its own type. The layout in
   `src/config.rs` is an example.
@@ -79,6 +83,7 @@ cargo install --locked cargo-machete@0.9.2 cargo-llvm-cov@0.9.0 cargo-crap@0.9.0
 - Unit tests sit next to the code.
 - End-to-end tests run the program as a user would and check only its output and
   files. They don't call its internal functions.
+- `tests/architecture.rs` compares the modules in `src/` with the module diagram.
 - Use `proptest` for a rule that must hold for every text, such as "building an
   import changes no word". Commit the files it saves in `proptest-regressions/`, and
   add a normal test for the case it found.

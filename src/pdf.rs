@@ -27,8 +27,8 @@ const NORMAL: f64 = 11.0;
 /// The tallest picture that fits on a page, in points
 const TALLEST: f64 = 700.0;
 
-/// So many letters fit on a line in every layout.
-const LONGEST: usize = 40;
+/// So many letters fit on a line, also in a heading beside a picture. Only wide capitals need more space.
+const LONGEST: usize = 28;
 
 pub struct Pdf {
     pub bytes: Vec<u8>,
@@ -48,15 +48,20 @@ fn string(text: &str) -> String {
 
 /// Lets very long words continue on the next line. They would run off the page.
 fn breakable(text: &str) -> String {
+    let mut out = String::new();
     let mut length = 0;
-    text.chars()
-        .flat_map(|c| {
-            length = if c.is_whitespace() { 0 } else { length + 1 };
-            let space = (length > 0 && length % LONGEST == 0).then_some('\u{200b}');
-            [Some(c), space]
-        })
-        .flatten()
-        .collect()
+    for c in text.chars() {
+        // An accent stays with its letter.
+        if length >= LONGEST && c.is_alphanumeric() {
+            out.push('\u{200b}');
+            length = 0;
+        }
+        out.push(c);
+        // Typst can already break here.
+        let ends = c.is_whitespace() || matches!(c, '/' | '-');
+        length = if ends { 0 } else { length + 1 };
+    }
+    out
 }
 
 struct Typst<'a> {
@@ -410,12 +415,20 @@ mod tests {
 
     #[test]
     fn breaks_only_very_long_words() {
-        let word = "a".repeat(40);
-        assert_eq!(breakable(&word[1..]), word[1..]);
-        assert_eq!(
-            breakable(&format!("b {word}{word}c")),
-            format!("b {word}\u{200b}{word}\u{200b}c")
-        );
+        let word = "a".repeat(28);
+        for (text, expected) in [
+            (
+                format!("{word} {word}/{word}-b"),
+                format!("{word} {word}/{word}-b"),
+            ),
+            (
+                format!("{word}{word}b"),
+                format!("{word}\u{200b}{word}\u{200b}b"),
+            ),
+            (format!("{word}\u{301}b"), format!("{word}\u{301}\u{200b}b")),
+        ] {
+            assert_eq!(breakable(&text), expected);
+        }
     }
 
     /// The text on a page in the order in which it is drawn

@@ -1392,6 +1392,7 @@ dependencies = [
  "clap",
  "encoding_rs",
  "image",
+ "proc-macro2",
  "proptest",
  "pulldown-cmark",
  "resvg",

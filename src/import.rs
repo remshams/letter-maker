@@ -1,5 +1,9 @@
 //! Starts a letter: copies the originals and writes content.md and letter.json.
-use std::{fs, path::Path};
+use std::{
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail};
 
@@ -8,6 +12,7 @@ use crate::{
     docx, text,
 };
 
+#[derive(Default)]
 pub struct Source {
     pub markdown: String,
     pub plain: String,
@@ -16,7 +21,7 @@ pub struct Source {
     pub warnings: Vec<String>,
 }
 
-pub fn run(file: &Path, pictures: &[std::path::PathBuf], job: &Path) -> Result<()> {
+pub fn run(file: &Path, pictures: &[PathBuf], job: &Path) -> Result<()> {
     if job.join("letter.json").exists() {
         bail!(
             "{} already holds a letter. Choose a new folder with --job.",
@@ -26,83 +31,81 @@ pub fn run(file: &Path, pictures: &[std::path::PathBuf], job: &Path) -> Result<(
     if let Some(picture) = pictures.iter().find(|picture| !picture.is_file()) {
         bail!("cannot find the picture {}", picture.display());
     }
-    let name = |path: &Path| path.file_name().unwrap_or_default().to_os_string();
     let supplied: Vec<String> = pictures
         .iter()
         .map(|picture| name(picture).to_string_lossy().into_owned())
         .collect();
     let source = read(file, &supplied)?;
-    fs::create_dir_all(job.join("input"))?;
-    fs::create_dir_all(job.join("images"))?;
-    fs::copy(file, job.join("input").join(name(file)))?;
-    for picture in pictures {
-        fs::copy(picture, job.join("images").join(name(picture)))?;
-    }
-    for (name, bytes) in &source.images {
-        fs::write(job.join("images").join(name), bytes)?;
-    }
-    fs::write(job.join("content.md"), &source.markdown)?;
-    let german = [" und ", " die ", " der ", " wir ", " für "]
-        .iter()
-        .filter(|word| source.plain.to_lowercase().contains(*word))
-        .count()
-        >= 2;
     let letter = Letter {
-        subject: source.subject,
-        language: if german { "de" } else { "en" }.into(),
+        subject: source.subject.clone(),
+        language: language(&source.plain).into(),
         outputs: vec![Output::Email, Output::Pdf],
         layout: Layout::TopBottom,
         attach_pdf: false,
         max_pages: 1,
         allow_text_changes: false,
     };
-    fs::write(
-        job.join("letter.json"),
-        serde_json::to_string_pretty(&letter)? + "\n",
-    )?;
+    write(job, file, pictures, &source, &letter)?;
+    report(job, &source)
+}
 
+fn name(path: &Path) -> &OsStr {
+    path.file_name().unwrap_or_default()
+}
+
+fn language(text: &str) -> &'static str {
+    let text = text.to_lowercase();
+    let words = [" und ", " die ", " der ", " wir ", " für "];
+    let found = words.iter().filter(|word| text.contains(*word)).count();
+    if found >= 2 { "de" } else { "en" }
+}
+
+fn write(
+    job: &Path,
+    file: &Path,
+    pictures: &[PathBuf],
+    source: &Source,
+    letter: &Letter,
+) -> Result<()> {
+    copy(file, &job.join("input"))?;
+    write_pictures(pictures, source, &job.join("images"))?;
+    fs::write(job.join("content.md"), &source.markdown)?;
+    let json = serde_json::to_string_pretty(letter)? + "\n";
+    fs::write(job.join("letter.json"), json)?;
+    Ok(())
+}
+
+fn copy(file: &Path, folder: &Path) -> Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::copy(file, folder.join(name(file)))?;
+    Ok(())
+}
+
+fn write_pictures(pictures: &[PathBuf], source: &Source, folder: &Path) -> Result<()> {
+    fs::create_dir_all(folder)?;
+    for picture in pictures {
+        copy(picture, folder)?;
+    }
+    for (name, bytes) in &source.images {
+        fs::write(folder.join(name), bytes)?;
+    }
+    Ok(())
+}
+
+/// Tells the agent what the job holds and what to do next.
+fn report(job: &Path, source: &Source) -> Result<()> {
+    let subject = match source.subject.as_str() {
+        "" => "none found, set it in letter.json",
+        subject => subject,
+    };
     println!("Wrote {}", job.join("content.md").display());
     println!("Wrote {}", job.join("letter.json").display());
     println!("Words: {}", docx::words(&source.plain).len());
-    println!(
-        "Subject: {}",
-        if letter.subject.is_empty() {
-            "none found, set it in letter.json"
-        } else {
-            &letter.subject
-        }
-    );
-    let mut names: Vec<_> = fs::read_dir(job.join("images"))?
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    println!(
-        "Pictures in {}:{}",
-        job.join("images").display(),
-        if names.is_empty() { " none" } else { "" }
-    );
-    let used = text::pictures(&text::parse(&source.markdown));
-    for name in &names {
-        println!(
-            "  {name}{}",
-            if used.contains(&format!("images/{name}")) {
-                ""
-            } else {
-                " (not in the text)"
-            }
-        );
+    println!("Subject: {subject}");
+    report_pictures(job, &text::pictures(&text::parse(&source.markdown)))?;
+    for warning in &source.warnings {
+        println!("WARNING: {warning}");
     }
-    for picture in used.iter().filter(|picture| !job.join(picture).is_file()) {
-        println!(
-            "WARNING: the text names the picture {picture}, but it was not supplied. Copy it into {} and correct its name in content.md, or remove it there.",
-            job.join("images").display()
-        );
-    }
-    source
-        .warnings
-        .iter()
-        .for_each(|warning| println!("WARNING: {warning}"));
     println!(
         "Next: put a theme into {} and run build.",
         job.join("theme").display()
@@ -110,95 +113,33 @@ pub fn run(file: &Path, pictures: &[std::path::PathBuf], job: &Path) -> Result<(
     Ok(())
 }
 
+/// Lists the pictures of the job. `used` are the ones that the text names.
+fn report_pictures(job: &Path, used: &[String]) -> Result<()> {
+    let images = job.join("images");
+    let mut names: Vec<_> = fs::read_dir(&images)?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let none = if names.is_empty() { " none" } else { "" };
+    println!("Pictures in {}:{none}", images.display());
+    for name in &names {
+        let is_used = used.contains(&format!("images/{name}"));
+        let note = if is_used { "" } else { " (not in the text)" };
+        println!("  {name}{note}");
+    }
+    for picture in used.iter().filter(|picture| !job.join(picture).is_file()) {
+        println!(
+            "WARNING: the text names the picture {picture}, but it was not supplied. Copy it into {} and correct its name in content.md, or remove it there.",
+            images.display()
+        );
+    }
+    Ok(())
+}
+
 /// `names` are the pictures that the user supplied.
 pub fn read(file: &Path, names: &[String]) -> Result<Source> {
-    let kind = file
-        .extension()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
-    let decode = || -> Result<String> {
-        let bytes = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
-        // Old Windows programs save text without UTF-8.
-        let text = match String::from_utf8(bytes) {
-            Ok(text) => text.trim_start_matches('\u{feff}').to_string(),
-            Err(error) => encoding_rs::WINDOWS_1252
-                .decode(error.as_bytes())
-                .0
-                .into_owned(),
-        };
-        Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
-    };
-    let mut source = match kind.as_str() {
-        "docx" => {
-            if !file.is_file() {
-                bail!("cannot find {}", file.display());
-            }
-            let document = docx::read(file, names)?;
-            Source {
-                markdown: document.markdown,
-                plain: document.plain,
-                subject: String::new(),
-                images: document.images,
-                warnings: document.warnings,
-            }
-        }
-        "txt" | "text" => {
-            let text = decode()?;
-            // An empty line starts a paragraph, a single line break stays a line break. A paragraph like "# Title" is a heading.
-            // A picture note is always a paragraph.
-            let mut paragraphs = vec![Vec::new()];
-            for line in text.split('\n').map(str::trim) {
-                if text::is_note(line) {
-                    paragraphs.extend([vec![line], Vec::new()]);
-                } else if line.is_empty() {
-                    paragraphs.push(Vec::new());
-                } else {
-                    paragraphs.last_mut().unwrap().push(line);
-                }
-            }
-            let (mut markdown, mut plain, mut warnings) = (Vec::new(), Vec::new(), Vec::new());
-            for lines in paragraphs.iter().filter(|lines| !lines.is_empty()) {
-                if let Some(picture) = text::note_picture(lines[0], names, &mut warnings) {
-                    markdown.push(picture);
-                    continue;
-                }
-                match (lines.as_slice(), lines[0].split_once(' ')) {
-                    ([_], Some((marks @ ("#" | "##" | "###"), title))) => {
-                        markdown.push(text::heading(marks.len(), &text::escape(title.trim())));
-                        plain.push(title.trim().to_string());
-                    }
-                    _ => {
-                        markdown.push(text::escape(&lines.join("\n")).replace('\n', "\\\n"));
-                        plain.push(lines.join("\n"));
-                    }
-                }
-            }
-            Source {
-                markdown: markdown.join("\n\n") + "\n",
-                plain: plain.join("\n\n"),
-                subject: String::new(),
-                images: vec![],
-                warnings,
-            }
-        }
-        "md" | "markdown" => {
-            let mut warnings = Vec::new();
-            let markdown = text::place_pictures(&decode()?, names, &mut warnings);
-            Source {
-                plain: text::plain(&text::parse(&markdown), false),
-                markdown,
-                subject: String::new(),
-                images: vec![],
-                warnings,
-            }
-        }
-        "doc" => bail!(
-            "old .doc files cannot be read. Save it as .docx first. On a Mac: textutil -convert docx \"{}\"",
-            file.display()
-        ),
-        _ => bail!("cannot read .{kind} files. Use .docx, .txt or .md."),
-    };
+    let mut source = from_file(file, names)?;
     take_subject(&mut source);
     // The notes on lines of their own are already pictures.
     source.warnings.extend(text::notes_inside(&source.plain));
@@ -206,6 +147,103 @@ pub fn read(file: &Path, names: &[String]) -> Result<Source> {
         bail!("there is no text in {}", file.display());
     }
     Ok(source)
+}
+
+fn from_file(file: &Path, names: &[String]) -> Result<Source> {
+    let kind = file.extension().unwrap_or_default();
+    let kind = kind.to_string_lossy().to_lowercase();
+    match kind.as_str() {
+        "docx" => from_word(file, names),
+        "txt" | "text" => decode(file).map(|text| from_text(&text, names)),
+        "md" | "markdown" => decode(file).map(|text| from_markdown(&text, names)),
+        "doc" => bail!(
+            "old .doc files cannot be read. Save it as .docx first. On a Mac: textutil -convert docx \"{}\"",
+            file.display()
+        ),
+        _ => bail!("cannot read .{kind} files. Use .docx, .txt or .md."),
+    }
+}
+
+fn decode(file: &Path) -> Result<String> {
+    let bytes = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
+    // Old Windows programs save text without UTF-8.
+    let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+        let (text, ..) = encoding_rs::WINDOWS_1252.decode(error.as_bytes());
+        text.into_owned()
+    });
+    let text = text.trim_start_matches('\u{feff}');
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+fn from_word(file: &Path, names: &[String]) -> Result<Source> {
+    if !file.is_file() {
+        bail!("cannot find {}", file.display());
+    }
+    let document = docx::read(file, names)?;
+    Ok(Source {
+        markdown: document.markdown,
+        plain: document.plain,
+        images: document.images,
+        warnings: document.warnings,
+        ..Source::default()
+    })
+}
+
+fn from_markdown(markdown: &str, names: &[String]) -> Source {
+    let mut warnings = Vec::new();
+    let markdown = text::place_pictures(markdown, names, &mut warnings);
+    Source {
+        plain: text::plain(&text::parse(&markdown), false),
+        markdown,
+        warnings,
+        ..Source::default()
+    }
+}
+
+/// An empty line starts a paragraph, a single line break stays a line break. A paragraph like "# Title" is a heading.
+fn from_text(text: &str, names: &[String]) -> Source {
+    let (mut markdown, mut plain, mut warnings) = (Vec::new(), Vec::new(), Vec::new());
+    for lines in paragraphs(text) {
+        if let Some(picture) = text::note_picture(lines[0], names, &mut warnings) {
+            markdown.push(picture);
+        } else if let Some((level, title)) = heading(&lines) {
+            markdown.push(text::heading(level, &text::escape(title)));
+            plain.push(title.to_string());
+        } else {
+            let lines = lines.join("\n");
+            markdown.push(text::escape(&lines).replace('\n', "\\\n"));
+            plain.push(lines);
+        }
+    }
+    Source {
+        markdown: markdown.join("\n\n") + "\n",
+        plain: plain.join("\n\n"),
+        warnings,
+        ..Source::default()
+    }
+}
+
+/// The lines of each paragraph. A picture note is always a paragraph.
+fn paragraphs(text: &str) -> Vec<Vec<&str>> {
+    let mut paragraphs = vec![Vec::new()];
+    for line in text.split('\n').map(str::trim) {
+        if text::is_note(line) {
+            paragraphs.extend([vec![line], Vec::new()]);
+        } else if line.is_empty() {
+            paragraphs.push(Vec::new());
+        } else {
+            paragraphs.last_mut().unwrap().push(line);
+        }
+    }
+    paragraphs.retain(|lines| !lines.is_empty());
+    paragraphs
+}
+
+/// The level and the title of a line like "# Title"
+fn heading<'a>(lines: &[&'a str]) -> Option<(usize, &'a str)> {
+    let [line] = lines else { return None };
+    let (marks, title) = line.split_once(' ')?;
+    matches!(marks, "#" | "##" | "###").then_some((marks.len(), title.trim()))
 }
 
 /// A first line like "Betreff: Frohe Weihnachten" is the subject and not part of the letter.
@@ -335,6 +373,12 @@ mod tests {
         let missing = |name: &str| read(Path::new(name), &[]).err().unwrap().to_string();
         assert_eq!(missing("no/a.docx"), "cannot find no/a.docx");
         assert_eq!(missing("no/a.txt"), "cannot read no/a.txt");
+    }
+
+    #[test]
+    fn guesses_the_language() {
+        assert_eq!(language("Danke und Gruß an die Gäste"), "de");
+        assert_eq!(language("Wine und Brot"), "en");
     }
 
     proptest! {

@@ -20,7 +20,7 @@ pub fn run(file: &Path, pictures: &[std::path::PathBuf], job: &Path) -> Result<(
     if job.join("letter.json").exists() {
         bail!("{} already holds a letter. Choose a new folder with --job.", job.display());
     }
-    for picture in pictures.iter().filter(|picture| !picture.is_file()) {
+    if let Some(picture) = pictures.iter().find(|picture| !picture.is_file()) {
         bail!("cannot find the picture {}", picture.display());
     }
     let source = read(file)?;

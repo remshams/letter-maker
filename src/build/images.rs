@@ -105,9 +105,10 @@ fn decoder(path: &Path) -> Result<impl ImageDecoder> {
 fn drawing(path: &Path, width: u32) -> Result<DynamicImage> {
     let mut options = usvg::Options {
         resources_dir: path.parent().map(Into::into),
-        font_family: "Gelasio".into(),
         ..Default::default()
     };
+    // usvg would also fall back to Gelasio, the first font, but only by chance.
+    options.font_family = "Gelasio".into();
     let fonts = Arc::make_mut(&mut options.fontdb);
     FONTS
         .iter()

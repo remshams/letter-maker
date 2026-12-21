@@ -17,6 +17,7 @@ Unpack `dist/letter-maker-<system>.zip` into the skills folder of the agent, for
 
 - `skill/SKILL.md` tells the agent what to do. `skill/themes/` has two sample themes.
 - `import` reads a .docx, .txt or .md file and writes `content.md` and `letter.json` (`src/import.rs`, `src/docx.rs`).
+- A line like `[Picture: cookies.jpg, small]` in the text marks where a picture goes. `import` turns it into a Markdown picture, whose title holds the size and position (`src/text.rs`).
 - `build` reads both and the theme, and writes the outputs (`src/build.rs`).
 - `src/text.rs` turns Markdown into blocks. `src/email.rs` and `src/pdf.rs` draw these blocks. Both know the same three layouts.
 - The email is made of tables with inline styles, because classic Outlook uses Word to show it.

@@ -83,7 +83,7 @@ pub fn letters(text: &str) -> Option<String> {
 }
 
 /// Characters that the PDF would show as empty boxes, such as emojis.
-pub fn missing_letters(text: &str) -> Vec<char> {
+fn missing_letters(text: &str) -> Vec<char> {
     let mut fonts = resvg::usvg::fontdb::Database::new();
     fonts.load_font_data(FONTS[0].to_vec());
     fonts.load_font_data(FONTS[4].to_vec());

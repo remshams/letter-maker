@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [0006](0006-check-modules-only-for-circles.md)
 
 ## Date
 

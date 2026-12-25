@@ -103,5 +103,6 @@ if [ $result = 0 ]; then
     echo "$commit" >>"$work/passed"
 else
     echo "The tests did not notice the changes above. Add tests that do." >&2
+    echo "Skip a mutant in .cargo/mutants.toml only when no test can notice it, and say why there." >&2
     exit 1
 fi

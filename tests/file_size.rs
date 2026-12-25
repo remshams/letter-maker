@@ -34,17 +34,23 @@ fn too_long(folder: &Path, count: fn(&str) -> usize, limit: usize) -> Vec<String
 }
 
 #[test]
-fn no_file_is_too_long() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut problems = too_long(&root.join("src"), production_lines, PRODUCTION_LINES);
-    problems.extend(too_long(
-        &root.join("tests"),
-        |code| code.lines().count(),
-        TEST_LINES,
-    ));
+fn no_production_file_is_too_long() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let problems = too_long(&folder, production_lines, PRODUCTION_LINES);
     assert!(
         problems.is_empty(),
         "\n{}\nSplit each file by feature or responsibility. Don't just move lines into a file such as helpers2.\n",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn no_test_file_is_too_long() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let problems = too_long(&folder, |code| code.lines().count(), TEST_LINES);
+    assert!(
+        problems.is_empty(),
+        "\n{}\nIf a file covers several features, split it by feature. If it covers only one, don't split it, but raise TEST_LINES in tests/file_size.rs.\n",
         problems.join("\n")
     );
 }

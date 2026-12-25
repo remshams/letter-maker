@@ -171,8 +171,10 @@ an import changes no word", are property tests with `proptest`. The other tests 
 [`tests/`](../../tests) run the program as a user would, except
 [`tests/architecture.rs`](../../tests/architecture.rs), which finds modules
 that depend on each other in a circle
-([ADR 0006](adr/0006-check-modules-only-for-circles.md)). The `pre-push` hook checks the
-last commit of each pushed branch
+([ADR 0006](adr/0006-check-modules-only-for-circles.md)), and
+[`tests/file_size.rs`](../../tests/file_size.rs), which finds files that are too long:
+more than 800 lines without the unit tests, or 1,500 in `tests/`. The `pre-push` hook
+checks the last commit of each pushed branch
 ([ADR 0004](adr/0004-check-every-push-with-a-git-hook.md)):
 [`scripts/check.sh`](../../scripts/check.sh) runs rustfmt, clippy, cargo-machete, the
 tests with coverage, and the CRAP scores.

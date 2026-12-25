@@ -179,7 +179,7 @@ checks the last commit of each pushed branch
 [`scripts/check.sh`](../../scripts/check.sh) runs rustfmt, clippy, cargo-machete, the
 tests with coverage, and the CRAP scores.
 [`scripts/check-commit.sh`](../../scripts/check-commit.sh) runs the same on a copy and
-adds the mutation tests. A CRAP score above 6 or a missed
+adds the mutation tests. A CRAP score above 12 or a missed
 mutant stops the push.
 
 ## Decisions

@@ -12,6 +12,12 @@ for tool in machete llvm-cov crap mutants; do
     fi
 done
 
+if ! test "$(wc -w < AGENTS.md)" -lt 500; then
+    echo "AGENTS.md must stay under 500 words, because every agent session loads it." >&2
+    echo "Put the new rule into a check whose message names the fix, or remove lines that agents don't need." >&2
+    exit 1
+fi
+
 cargo fmt --check
 cargo clippy --quiet --locked --all-targets -- -D warnings
 cargo machete

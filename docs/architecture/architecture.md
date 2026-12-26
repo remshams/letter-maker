@@ -91,10 +91,11 @@ Each feature has a folder in `src/`: `import/` starts a job, `build/` writes its
 outputs. Both read the original with `original/`, the import for the first time and
 the build again for the word check. `config` and `text` are shared too.
 
-Modules must not depend on each other in a circle. The test in
-[`tests/architecture.rs`](../../tests/architecture.rs) fails when they do. Nothing
-compares the diagram with the code, so update it when a dependency changes
-([ADR 0006](adr/0006-check-modules-only-for-circles.md)).
+The diagram is the rule. A test in
+[`tests/architecture.rs`](../../tests/architecture.rs) compares it with the code and
+fails when a module uses one that the diagram does not allow, when an arrow is no longer
+needed, and when modules depend on each other in a circle
+([ADR 0007](adr/0007-test-the-module-diagram-again.md)).
 
 Typst makes the PDF without a browser
 ([ADR 0003](adr/0003-make-the-pdf-with-typst.md)).
@@ -169,9 +170,9 @@ word.
 Unit tests sit next to the code. Rules that must hold for every text, such as "building
 an import changes no word", are property tests with `proptest`. The other tests in
 [`tests/`](../../tests) run the program as a user would, except
-[`tests/architecture.rs`](../../tests/architecture.rs), which finds modules
-that depend on each other in a circle
-([ADR 0006](adr/0006-check-modules-only-for-circles.md)), and
+[`tests/architecture.rs`](../../tests/architecture.rs), which compares the modules in
+`src/` with the [module diagram](#modules-and-dependencies)
+([ADR 0007](adr/0007-test-the-module-diagram-again.md)), and
 [`tests/file_size.rs`](../../tests/file_size.rs), which finds files that are too long:
 more than 800 lines without the unit tests, or 1,500 in `tests/`. The `pre-push` hook
 checks the last commit of each pushed branch

@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Replaces [0005](0005-test-the-module-diagram.md).
+Superseded by [0007](0007-test-the-module-diagram-again.md). Replaced
+[0005](0005-test-the-module-diagram.md).
 
 ## Date
 

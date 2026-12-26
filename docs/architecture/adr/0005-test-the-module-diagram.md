@@ -2,7 +2,8 @@
 
 ## Status
 
-Superseded by [0006](0006-check-modules-only-for-circles.md)
+Superseded by [0006](0006-check-modules-only-for-circles.md).
+[0007](0007-test-the-module-diagram-again.md) returns to this decision.
 
 ## Date
 

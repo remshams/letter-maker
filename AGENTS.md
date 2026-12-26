@@ -32,9 +32,10 @@ or the files of a job change.
 - Parse input once, where it enters the program, into a type that holds only valid
   values, such as the layout in `src/config.rs`.
 - When modules, dependencies, processes or external systems change, update the
-  architecture document in the same change with the `architecture-docs` skill. Nothing
-  compares its diagrams with the code. The
-  [ADR index](docs/architecture/adr/README.md) records decisions.
+  architecture document in the same change with the `architecture-docs` skill. A test
+  compares the module diagram with the code, but nothing checks the other diagrams. Add
+  a new dependency to the module diagram only when it is right, not to pass the test.
+  The [ADR index](docs/architecture/adr/README.md) records decisions.
 
 ## Checks
 

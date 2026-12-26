@@ -13,4 +13,5 @@ other.
 | [0003](0003-make-the-pdf-with-typst.md)           | Make the PDF with Typst inside the program    | Accepted           |
 | [0004](0004-check-every-push-with-a-git-hook.md)  | Check every push with a Git hook, not with CI | Accepted           |
 | [0005](0005-test-the-module-diagram.md)           | Test the module diagram against the code      | Superseded by 0006 |
-| [0006](0006-check-modules-only-for-circles.md)    | Check modules only for circles                | Accepted           |
+| [0006](0006-check-modules-only-for-circles.md)    | Check modules only for circles                | Superseded by 0007 |
+| [0007](0007-test-the-module-diagram-again.md)     | Test the module diagram again                 | Accepted           |
